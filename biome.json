@@ -14,7 +14,7 @@
       "!.superpowers",
       "!.worktrees",
       "!pnpm-lock.yaml",
-      "!.changeset/*.md",
+      "!.changeset/**/*.md",
       "!.agents/skills",
       "!apps/desktop/design",
       "!apps/mobile/ios",
