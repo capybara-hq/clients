@@ -18,9 +18,11 @@ concurrency:
 jobs:
   mac:
     runs-on: macos-latest
-    # contents: write is needed only to publish the release assets.
+    # contents: write is needed only to publish the release assets. Job permissions cannot read
+    # inputs, so the job always asks for it; the token reaches only the publishing build step
+    # (GH_TOKEN is empty when publish is off).
     permissions:
-      contents: ${{ inputs.publish && 'write' || 'read' }}
+      contents: write
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
