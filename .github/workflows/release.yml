@@ -72,6 +72,14 @@ jobs:
             key_file="$RUNNER_TEMP/AuthKey.p8"
             printf '%s' "$APPLE_API_KEY_CONTENT" > "$key_file"
             export APPLE_API_KEY="$key_file"
+            # electron-builder uploads the dmg and the zip in parallel and each creates the release
+            # when none exists, which left two drafts: create the draft first, both upload into it.
+            version="$(node -p "require('./apps/desktop/package.json').version")"
+            if ! gh release view "v$version" >/dev/null 2>&1; then
+              pre=""
+              case "$version" in *-*) pre="--prerelease" ;; esac
+              gh release create "v$version" --draft $pre --title "$version" --target "$GITHUB_SHA" --notes ""
+            fi
             pnpm --filter @capybara-hq/desktop dist --mac --publish always
           else
             CSC_IDENTITY_AUTO_DISCOVERY=false pnpm --filter @capybara-hq/desktop dist --mac --publish never
