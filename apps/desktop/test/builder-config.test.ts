@@ -38,6 +38,13 @@ test("notarize needs signing and all API vars", () => {
   ).toBeNull();
 });
 
+test("the icons the main process loads at run time ship inside the app", () => {
+  // Without them the packaged tray falls back to the product name (0.1.0-rc.0 shipped that way).
+  const files = createConfig({}, none).files;
+  expect(files).toContain(`${brand.icons}/*.png`);
+  expect(files).toContain(`${brand.icons}/*.ico`);
+});
+
 test("the committed icon.icns is the app icon", () => {
   expect(config.mac?.icon).toBe("build/icons/icon.icns");
 });

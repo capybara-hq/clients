@@ -20,7 +20,10 @@ export function createConfig(env, exists) {
     appId: brand.appId,
     productName: brand.productName,
     directories: { buildResources: "build", output: "release" },
-    files: ["dist/**/*", "package.json"],
+    // The main process loads the tray, window and Dock images from brand.icons at run time
+    // (join(app.getAppPath(), brand.icons, name)), so they ship inside the app; icon.icns is the
+    // bundle icon electron-builder places itself.
+    files: ["dist/**/*", "package.json", `${brand.icons}/*.png`, `${brand.icons}/*.ico`],
     asar: true,
     // The app's UI languages (spec §12): Electron's other locales are dropped, and macOS learns
     // them from CFBundleLocalizations below, so the items it injects into menus localize too.
