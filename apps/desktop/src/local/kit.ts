@@ -116,15 +116,42 @@ export function dragBand(): HTMLElement {
   return h("div", { class: "lp-drag", attrs: { "aria-hidden": "true" } });
 }
 
+let bottomBarObserver: ResizeObserver | undefined;
+
+function bottomBar(footer?: HTMLElement | null, prefs?: HTMLElement | null): HTMLElement | null {
+  bottomBarObserver?.disconnect();
+  bottomBarObserver = undefined;
+  if (!footer && !prefs) return null;
+
+  const bar = h("div", { class: "lp-bottom-bar" }, footer, prefs);
+  if (footer && prefs) {
+    bar.classList.add("lp-bottom-bar--stacked");
+    bottomBarObserver = new ResizeObserver(() => {
+      requestAnimationFrame(() => {
+        if (!bar.isConnected) return;
+        const gap = Number.parseFloat(getComputedStyle(bar).columnGap);
+        // Centering the footer reserves the same space on both sides.
+        const side = prefs.getBoundingClientRect().width + gap;
+        const needed = footer.getBoundingClientRect().width + 2 * side;
+        bar.classList.toggle("lp-bottom-bar--stacked", needed > bar.getBoundingClientRect().width);
+      });
+    });
+    bottomBarObserver.observe(bar);
+    bottomBarObserver.observe(footer);
+    bottomBarObserver.observe(prefs);
+  }
+  return bar;
+}
+
 /**
- * The page frame: drag band, the centered content column, the preference bar and the footer.
+ * The page frame: drag band, the centered content column and an optional bottom bar.
  * `center` for the icon pages, `left` for connect, `wide` for the main window's error pages.
  */
 export function page(o: {
   layout?: "left" | "center" | "wide";
   content: Child[];
-  prefs?: Node | null;
-  footer?: Node | null;
+  prefs?: HTMLElement | null;
+  footer?: HTMLElement | null;
 }): HTMLElement {
   const layout = o.layout ?? "center";
   const cls = layout === "left" ? "lp-page" : `lp-page lp-page--${layout}`;
@@ -133,8 +160,7 @@ export function page(o: {
     { class: cls },
     dragBand(),
     h("main", { class: "lp-content" }, ...o.content),
-    o.prefs,
-    o.footer,
+    bottomBar(o.footer, o.prefs),
   );
 }
 

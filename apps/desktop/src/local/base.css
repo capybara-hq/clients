@@ -564,11 +564,22 @@ a,
   }
 }
 
-/* Preference bar: bottom right, the language menu and the light / dark toggle. */
-.lp-prefs {
+/* The footer stays centered and the preference controls stay at the right edge. */
+.lp-bottom-bar {
   position: absolute;
-  right: 14px;
-  bottom: 16px;
+  inset: auto 14px 16px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+/* Preference bar: the language menu and the light / dark toggle. */
+.lp-prefs {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  width: max-content;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -639,12 +650,11 @@ a,
   height: 13px;
 }
 
-/* Footer: bottom centered. */
 .lp-footer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 20px;
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
+  width: max-content;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -656,8 +666,27 @@ a,
 }
 
 .lp-footer svg {
+  flex: none;
   width: 14px;
   height: 14px;
+}
+
+.lp-bottom-bar--stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lp-bottom-bar--stacked > .lp-footer,
+.lp-bottom-bar--stacked > .lp-prefs {
+  grid-column: 1;
+}
+
+.lp-bottom-bar--stacked > .lp-footer {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.lp-bottom-bar--stacked > .lp-prefs {
+  grid-row: 2;
 }
 
 @media (prefers-reduced-motion: reduce) {

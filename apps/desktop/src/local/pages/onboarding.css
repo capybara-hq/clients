@@ -57,12 +57,3 @@
   gap: 8px;
   width: 100%;
 }
-
-/* Windows and Linux: the caption buttons sit top right, the preference bar bottom right, so the
-   app footer moves to the bottom left (board FoundWindows). */
-:root[data-os="windows"] .lp-footer:has(svg),
-:root[data-os="linux"] .lp-footer:has(svg) {
-  left: 16px;
-  right: auto;
-  justify-content: flex-start;
-}

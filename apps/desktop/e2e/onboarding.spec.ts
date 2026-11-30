@@ -93,6 +93,20 @@ const profileOf = (fake: FakeDeployment) => {
   return profile as { id: string; base: string; signedIn: boolean };
 };
 
+const bottomBarLayout = (page: Page) =>
+  page.evaluate(() => {
+    const footer = document.querySelector(".lp-footer")?.getBoundingClientRect();
+    const prefs = document.querySelector(".lp-prefs")?.getBoundingClientRect();
+    if (!footer || !prefs) throw new Error("bottom bar is missing");
+    const stacked = footer.bottom <= prefs.top;
+    return {
+      stacked,
+      clear: stacked || footer.right <= prefs.left,
+      centered: Math.abs((footer.left + footer.right) / 2 - innerWidth / 2) < 1,
+      rightAligned: Math.abs(innerWidth - prefs.right - 14) < 1,
+    };
+  });
+
 test("first launch: the small window on connect, 480x600, not resizable", async () => {
   small = await h.app.firstWindow();
   await expect(small).toHaveURL(SMALL);
@@ -111,6 +125,37 @@ test("first launch: the small window on connect, 480x600, not resizable", async 
   expect(h.profiles()).toEqual([]);
 });
 
+test("the connect footer clears preferences and stacks when space runs out", async () => {
+  const nativeWindow = await h.app.browserWindow(small);
+  const language = small.locator(".lp-prefs select");
+  const originalLocale = await language.inputValue();
+  try {
+    for (const locale of ["en", "zh"]) {
+      await language.selectOption(locale);
+      await expect(small.locator("html")).toHaveAttribute("lang", locale === "en" ? "en" : "zh-CN");
+      for (const width of [600, 480, 400]) {
+        await nativeWindow.evaluate((window: Electron.BrowserWindow, width) => {
+          window.setContentSize(width, 600);
+        }, width);
+        await expect.poll(() => small.evaluate(() => innerWidth)).toBe(width);
+        await expect
+          .poll(() => bottomBarLayout(small), { message: `${locale} at ${width}px` })
+          .toMatchObject({
+            clear: true,
+            centered: true,
+            rightAligned: true,
+            ...(width === 480 ? {} : { stacked: width === 400 }),
+          });
+      }
+    }
+  } finally {
+    await nativeWindow.evaluate((window: Electron.BrowserWindow) =>
+      window.setContentSize(480, 600),
+    );
+    await language.selectOption(originalLocale);
+  }
+});
+
 test("a bad address: not_capybara inline, nothing saved", async () => {
   await connect(notCapybara.base);
   await expect(small.locator("#address-error")).toHaveText(
@@ -126,6 +171,7 @@ test("found shows the name and host; a platform that does not allow the app: not
   await connect(notAllowed.base);
   await expect(small.locator("h1")).toContainText("Fake Deployment");
   await expect(small.locator(".lp-host")).toContainText(new URL(notAllowed.base).host);
+  await expect.poll(() => bottomBarLayout(small)).toMatchObject({ clear: true, centered: true });
   const opened = (await h.openedUrls()).length;
   await small.locator("main .lp-btn").first().click();
   // Refused before the browser opens: the error box shows on the found page.
@@ -162,6 +208,7 @@ test("connect, sign in in the browser, access_denied: cancelled; again: the main
   // 在浏览器中登录 -> waiting.
   const denied = await startSignIn(small, good, "main .lp-btn");
   await expect(small.locator(".lp-steps")).toBeVisible();
+  await expect.poll(() => bottomBarLayout(small)).toMatchObject({ clear: true, centered: true });
   // The person denied it in the browser: the callback carries `error=access_denied`.
   await callback(good, { error: "access_denied", state: denied });
   await expect(small.locator(".lp-alert--box")).toHaveText(
@@ -199,6 +246,7 @@ test("an expired session (cookie removed, reload): the expired overlay, then bac
   await main.evaluate(() => window.location.reload());
   const overlay = await h.windowOn(ERROR_PAGE);
   await expect(overlay.locator("h1")).toHaveText(/^(登录已过期|Your session has expired)$/);
+  await expect(overlay.locator(".lp-bottom-bar")).toHaveCount(0);
   expect(good.requests.slice(before).map((r) => r.path)).not.toContain(
     "/login?returnTo=%2Fprotected",
   );
@@ -217,6 +265,7 @@ test("the web's logout and /login: the signed-out small window", async () => {
   await main.locator("#logout").click();
   small = await h.windowOn(SMALL);
   await expect(small.locator("h1")).toHaveText(/^(已退出|Signed out of) Fake Deployment$/);
+  await expect.poll(() => bottomBarLayout(small)).toMatchObject({ clear: true, centered: true });
   await expect.poll(() => h.windowUrls()).toEqual([SMALL]);
   expect(good.logouts).toBe(1);
   expect(profileOf(good).signedIn).toBe(false);
