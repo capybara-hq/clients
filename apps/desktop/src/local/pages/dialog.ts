@@ -5,6 +5,8 @@ import { type DialogState, dialogButtons, naturalHeight } from "../dialog-model.
 import { button, h, mount, platformIcon } from "../kit.ts";
 import { type PageContext, startPage } from "../runtime.ts";
 
+let heightObserver: ResizeObserver | undefined;
+
 function render(ctx: PageContext<DialogState>): void {
   const { state } = ctx;
   document.title = state.title;
@@ -40,12 +42,27 @@ function render(ctx: PageContext<DialogState>): void {
     detail,
     h("div", { class: "dlg-actions" }, ...buttons.map((b) => b.el)),
   );
+  heightObserver?.disconnect();
   mount(card);
   buttons.find((b) => b.spec.focus)?.el.focus();
-  requestAnimationFrame(() => {
-    const height = naturalHeight(card.offsetHeight, detail.clientHeight, detail.scrollHeight);
+  let lastHeight: number | undefined;
+  let lastViewportHeight: number | undefined;
+  const reportHeight = () => {
+    if (!card.isConnected) return;
+    const viewportHeight = window.innerHeight;
+    const detailVisible = detail.clientHeight;
+    const detailFull = detail.scrollHeight;
+    const height = naturalHeight(card.getBoundingClientRect().height, detailVisible, detailFull);
+    // A native sheet can change the viewport and clip the detail at the same natural height.
+    const clippedAfterResize = viewportHeight !== lastViewportHeight && detailFull > detailVisible;
+    lastViewportHeight = viewportHeight;
+    if (height === lastHeight && !clippedAfterResize) return;
+    lastHeight = height;
     void ctx.act("dialog.resize", { height }).catch(() => undefined);
-  });
+  };
+  heightObserver = new ResizeObserver(reportHeight);
+  heightObserver.observe(card, { box: "border-box" });
+  void document.fonts.ready.then(reportHeight);
 }
 
 void startPage<DialogState>(render);

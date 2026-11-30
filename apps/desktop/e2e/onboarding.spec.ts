@@ -230,6 +230,24 @@ test("a shell dialog opens as its own window; cancel keeps the profile", async (
   // It is a window of its own, not an overlay of the small window.
   expect(await h.windowUrls()).toEqual(expect.arrayContaining([SMALL, DIALOG]));
   expect(await h.overlayUrls()).toEqual([]);
+  const detail = dialog.locator(".dlg-detail");
+  await expect(detail).toHaveText(message("platform.remove.detail"));
+  const detailOverflow = () => detail.evaluate((el) => el.scrollHeight - el.clientHeight);
+  await expect.poll(detailOverflow).toBe(0);
+
+  // Reproduce a native sheet shrinking after layout has already reported the right height.
+  const nativeDialog = await h.app.browserWindow(dialog);
+  const reducedHeight = await nativeDialog.evaluate((window: Electron.BrowserWindow) => {
+    const { width, height } = window.getContentBounds();
+    window.setContentSize(width, height - 10);
+    return window.getContentBounds().height;
+  });
+  await expect
+    .poll(() =>
+      nativeDialog.evaluate((window: Electron.BrowserWindow) => window.getContentBounds().height),
+    )
+    .toBeGreaterThan(reducedHeight);
+  await expect.poll(detailOverflow).toBe(0);
   // The first button is cancel. Its answer closes the dialog window, and the close can land before
   // Playwright gets the click's input acknowledgement ("Target page ... has been closed"): a click
   // that ends with the dialog closed is the expected outcome, any other error still fails.
