@@ -59,19 +59,69 @@ async function restart(): Promise<void> {
   h = await launchApp({ userData });
 }
 
+async function signInFrom(small: Page, deployment: FakeDeployment): Promise<void> {
+  const opened = (await h.openedUrls()).length;
+  await small.locator("main .lp-btn").click();
+  await expect.poll(async () => (await h.openedUrls()).length).toBe(opened + 1);
+  const url = new URL((await h.openedUrls())[opened] as string);
+  await small.request.get(url.href);
+  const state = url.searchParams.get("state") as string;
+  await h.deepLink(
+    `capybara://auth/callback?${new URLSearchParams({ code: deployment.issueCode(state), state, iss: deployment.base })}`,
+  );
+}
+
+async function clickPlatformMenu(labels: string[]): Promise<void> {
+  await h.app.evaluate(({ Menu }, labels) => {
+    const menu = Menu.getApplicationMenu()?.items.find((item) =>
+      ["Platform", "平台"].includes(item.label),
+    )?.submenu;
+    const item = menu?.items.find((item) => labels.includes(item.label));
+    if (!item?.enabled) throw new Error(`platform menu item unavailable: ${labels.join(", ")}`);
+    item.click();
+  }, labels);
+}
+
+async function confirmShellDialog(): Promise<void> {
+  const dialog = await h.windowOn(DIALOG);
+  // A run in the background never gets OS focus (macOS gives it to the frontmost app), and the
+  // confirming button needs the dialog focused: the dialog window reports focus as the OS would
+  // when the person clicks it (the 500 ms lockout from that moment stays real).
+  await h.app.evaluate(({ BrowserWindow }) => {
+    const d = BrowserWindow.getAllWindows().find(
+      (w) => w.webContents.getURL() === "app://local/dialog.html",
+    );
+    if (!d) throw new Error("no dialog window");
+    d.isFocused = () => true;
+    d.emit("focus");
+  });
+  // The confirming button takes no answer for 500 ms after the dialog shows or gains focus: click
+  // until the dialog answers (it closes).
+  await expect
+    .poll(async () => {
+      if (!dialog.isClosed()) {
+        await dialog
+          .locator(".dlg-actions button")
+          .last()
+          .click({ timeout: 1000 })
+          .catch(() => undefined);
+      }
+      return dialog.isClosed();
+    })
+    .toBe(true);
+}
+
+const removeCurrentPlatform = async () => {
+  await clickPlatformMenu(["Remove This Platform…", "移除这个平台…"]);
+  await confirmShellDialog();
+};
+
 test("restart with a signed-in profile: straight to its main window; no bridge there", async () => {
   const small = await h.windowOn(SMALL);
   await small.locator("#address").fill(fake.base);
   await small.locator("#address").press("Enter");
   await expect(small.locator("h1")).toContainText("Fake Deployment");
-  await small.locator("main .lp-btn").click();
-  await expect.poll(async () => (await h.openedUrls()).length).toBe(1);
-  const url = new URL((await h.openedUrls())[0] as string);
-  await small.request.get(url.href);
-  const state = url.searchParams.get("state") as string;
-  await h.deepLink(
-    `capybara://auth/callback?${new URLSearchParams({ code: fake.issueCode(state), state, iss: fake.base })}`,
-  );
+  await signInFrom(small, fake);
   main = await h.windowOn(`${fake.base}/`);
   await expect(main.locator("#auth")).toHaveText("signed-in:Fake Person");
   const id = profileId();
@@ -106,32 +156,7 @@ test("the 「平台」 menu's sign-out: confirmed, the logout posted, the sessio
     if (!item) throw new Error("no sign-out item");
     item.click();
   });
-  const dialog = await h.windowOn(DIALOG);
-  // A run in the background never gets OS focus (macOS gives it to the frontmost app), and the
-  // confirming button needs the dialog focused: the dialog window reports focus as the OS would
-  // when the person clicks it (the 500 ms lockout from that moment stays real).
-  await h.app.evaluate(({ BrowserWindow }) => {
-    const d = BrowserWindow.getAllWindows().find(
-      (w) => w.webContents.getURL() === "app://local/dialog.html",
-    );
-    if (!d) throw new Error("no dialog window");
-    d.isFocused = () => true;
-    d.emit("focus");
-  });
-  // The confirming button takes no answer for 500 ms after the dialog shows or gains focus: click
-  // until the dialog answers (it closes).
-  await expect
-    .poll(async () => {
-      if (!dialog.isClosed()) {
-        await dialog
-          .locator(".dlg-actions button")
-          .last()
-          .click({ timeout: 1000 })
-          .catch(() => undefined);
-      }
-      return dialog.isClosed();
-    })
-    .toBe(true);
+  await confirmShellDialog();
   await expect.poll(() => fake.logouts).toBe(logouts + 1);
   const small = await h.windowOn(SMALL);
   await expect(small.locator("h1")).toHaveText(SIGNED_OUT);
@@ -146,4 +171,41 @@ test("restart with a signed-out profile: the signed-out small window", async () 
   await expect(small.locator("h1")).toHaveText(SIGNED_OUT);
   await expect.poll(() => h.windowUrls()).toEqual([SMALL]);
   expect(h.profiles().find((p) => p.base === fake.base)?.signedIn).toBe(false);
+});
+
+test("removing the only visible platform on macOS reopens a remaining platform", async () => {
+  test.skip(process.platform !== "darwin", "macOS keeps the app running with no windows");
+  await signInFrom(await h.windowOn(SMALL), fake);
+  main = await h.windowOn(`${fake.base}/`);
+  const second = await startFakeDeployment();
+  try {
+    await clickPlatformMenu(["Add Platform…", "添加平台…"]);
+    const small = await h.windowOn(SMALL);
+    await small.locator("#address").fill(second.base);
+    await small.locator("#address").press("Enter");
+    await expect(small.locator("h1")).toContainText("Fake Deployment");
+    await signInFrom(small, second);
+    const other = await h.windowOn(`${second.base}/`);
+    await expect(other.locator("#auth")).toHaveText("signed-in:Fake Person");
+    const original = await h.app.browserWindow(main);
+    await original.evaluate((window: Electron.BrowserWindow) => window.hide());
+
+    await removeCurrentPlatform();
+    await expect.poll(() => h.profiles().map((profile) => profile.base)).toEqual([fake.base]);
+    await expect.poll(() => other.isClosed()).toBe(true);
+    await expect
+      .poll(() => original.evaluate((window: Electron.BrowserWindow) => window.isVisible()))
+      .toBe(true);
+  } finally {
+    await second.close();
+  }
+});
+
+test("removing the last platform on macOS opens connect without Dock activation", async () => {
+  test.skip(process.platform !== "darwin", "macOS keeps the app running with no windows");
+  await removeCurrentPlatform();
+  await expect.poll(() => h.profiles()).toEqual([]);
+  const small = await h.windowOn(SMALL);
+  await expect(small.locator("#address")).toBeVisible();
+  await expect.poll(() => h.windowUrls()).toEqual([SMALL]);
 });

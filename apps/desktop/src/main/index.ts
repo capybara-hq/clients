@@ -507,6 +507,12 @@ function start(): void {
       else onboarding.openConnect(managed.profiles?.[0]);
     };
 
+    let quitting = false;
+    const prepareQuit = () => {
+      quitting = true;
+      windows.prepareQuit();
+    };
+
     // Tray, app menu and Dock icon: one refresh after anything that changes the profiles.
     const startAtLogin = createStartAtLogin(app);
     // Spec §6.3: from the app menu or the tray; never under `lockDeployments` (the offered
@@ -535,6 +541,14 @@ function start(): void {
           const kept = profiles.get(id);
           if (kept) void prefs.watch(kept);
           throw err;
+        }
+        // Windows and Linux already wait for this removal before quitting.
+        if (
+          platform === "macos" &&
+          !quitting &&
+          !BrowserWindow.getAllWindows().some((win) => win.isVisible() && !win.isMinimized())
+        ) {
+          openDefault();
         }
       },
       onRemoved: () => ui.profilesChanged(),
@@ -753,7 +767,7 @@ function start(): void {
     });
 
     // Any quit (⌘Q, the menus' Quit, the system's shutdown) closes the hidden windows for real.
-    app.on("before-quit", () => windows.prepareQuit());
+    app.on("before-quit", prepareQuit);
 
     // The Dock click with no window in sight: the last focused window (hidden by its close, or
     // minimized) comes back as it was; with none, the default window opens.
@@ -830,7 +844,7 @@ function start(): void {
         },
         // The updater closes every window before `before-quit`: no close may be a hide then.
         restart: () => {
-          windows.prepareQuit();
+          prepareQuit();
           updates.restart();
         },
       });

@@ -117,14 +117,14 @@ export function dragBand(): HTMLElement {
 }
 
 /**
- * The page frame: drag band, the centered content column, the preference bar and the footer.
+ * The page frame: drag band, the centered content column and an optional bottom bar.
  * `center` for the icon pages, `left` for connect, `wide` for the main window's error pages.
  */
 export function page(o: {
   layout?: "left" | "center" | "wide";
   content: Child[];
-  prefs?: Node | null;
-  footer?: Node | null;
+  prefs?: HTMLElement | null;
+  footer?: HTMLElement | null;
 }): HTMLElement {
   const layout = o.layout ?? "center";
   const cls = layout === "left" ? "lp-page" : `lp-page lp-page--${layout}`;
@@ -133,8 +133,7 @@ export function page(o: {
     { class: cls },
     dragBand(),
     h("main", { class: "lp-content" }, ...o.content),
-    o.prefs,
-    o.footer,
+    o.footer || o.prefs ? h("div", { class: "lp-bottom-bar" }, o.footer, o.prefs) : null,
   );
 }
 
@@ -193,7 +192,7 @@ export function preferenceBar(ctx: PageContext): HTMLElement {
   return h("div", { class: "lp-prefs" }, lang, theme);
 }
 
-/** Bottom-centered footer: `Capybara 桌面端 <version>` with the mark, or a bare host line. */
+/** Footer with the app mark and version, or a bare host line. */
 export function footer(text: string, o: { mark?: boolean } = {}): HTMLElement {
   return h("footer", { class: "lp-footer" }, o.mark ? icons.mark() : null, h("span", {}, text));
 }

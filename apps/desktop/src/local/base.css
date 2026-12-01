@@ -564,11 +564,21 @@ a,
   }
 }
 
-/* Preference bar: bottom right, the language menu and the light / dark toggle. */
-.lp-prefs {
+/* Wrap only when the footer, preference controls and gap cannot fit on one line. */
+.lp-bottom-bar {
   position: absolute;
-  right: 14px;
-  bottom: 16px;
+  inset: auto 14px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+/* Preference bar: the language menu and the light / dark toggle. */
+.lp-prefs {
+  flex: none;
+  margin-inline-start: auto;
+  width: max-content;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -639,14 +649,11 @@ a,
   height: 13px;
 }
 
-/* Footer: bottom centered. */
 .lp-footer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 20px;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: flex;
-  justify-content: center;
   align-items: center;
   gap: 8px;
   font-family: var(--lp-mono);
@@ -656,6 +663,7 @@ a,
 }
 
 .lp-footer svg {
+  flex: none;
   width: 14px;
   height: 14px;
 }
