@@ -1,5 +1,14 @@
 # @capybara-hq/desktop
 
+## 0.1.0-rc.2
+
+### Patch Changes
+
+- 2bd7483: Align the onboarding footer and preference controls to opposite edges and wrap only when their combined width requires it.
+- f6b5f2e: Keep the desktop onboarding footer clear of the language and appearance controls at narrow widths.
+- 8055f0b: Keep the full remove-platform confirmation text visible by resizing the dialog as its layout settles.
+- 83d1a1b: Open the default window on macOS when removing a platform leaves no window visible.
+
 ## 0.1.0-rc.1
 
 ### Patch Changes
