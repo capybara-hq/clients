@@ -60,9 +60,9 @@ class Component extends DCLogic {
     const list = [
       { label: '连不上', host: 'capybara.meta1.tpo', text: '连接不上 capybara.meta1.tpo。检查地址是否拼错，或者网络、VPN 是否已连接。', action: '重试' },
       { label: '不是平台', host: 'meta1.top', text: '这个地址不是 Capybara 平台。确认组织给你的地址是否正确。', action: '继续' },
-      { label: '版本太旧', host: 'old.example.com', text: '这个平台的版本太旧，还不支持桌面端登录。请联系平台管理员升级。', action: '继续' },
+      { label: '版本太旧', host: 'old.example.com', text: '这个平台的版本太旧，还不支持桌面端登录。请联系超级管理员升级。', action: '继续' },
       { label: '非 https', host: '10.0.0.5:3000', text: '只能连接 https 地址（本机 localhost 除外）。', action: '继续' },
-      { label: '证书无效', host: 'capybara.corp.local', text: '证书无效，无法安全连接到 capybara.corp.local。请联系平台管理员。', action: '重试' }
+      { label: '证书无效', host: 'capybara.corp.local', text: '证书无效，无法安全连接到 capybara.corp.local。请联系超级管理员。', action: '重试' }
     ];
     const i = this.state.i;
     const base = 'height: 24px; padding: 0 8px; border-radius: 6px; font-family: inherit; font-size: 11px; cursor: pointer; ';
