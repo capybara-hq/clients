@@ -5,6 +5,7 @@ release
 coverage
 *.tsbuildinfo
 .worktrees/
+.claude/worktrees/
 .superpowers/
 .DS_Store
 # Left behind by the removed bundle-node script (the bundled Node and device)

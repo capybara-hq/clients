@@ -10,6 +10,7 @@ describe("planForFile", () => {
     "apps/desktop/README.md",
     "docs/fork-guide.md",
     "scripts/verify.ts",
+    ".githooks/pre-push",
     ".changeset/brave-cats.md",
     ".github/workflows/release.yml",
     "biome.json",
