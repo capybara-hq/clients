@@ -52,6 +52,7 @@ pnpm e2e         # builds the desktop app and runs the Playwright smoke (apps/de
 pnpm verify --fast   # the local check before pushing: lint, i18n, brand, typecheck, tests (--json);
                      # CI on the PR (ci-ok) also runs the macOS / native tests it needs and is the gate
 pnpm verify      # optional: --fast plus the desktop e2e smoke
+pnpm wt:new <branch>   # start a task worktree (`pnpm wt:prune` cleans merged ones)
 pnpm changeset   # a version note for an app or package
 
 # The mobile app (apps/mobile; a fork: docs/fork-guide.md)
@@ -82,6 +83,8 @@ apps/mobile/scripts/android-device-test.sh           # the same as CI runs it (d
   desktop e2e smoke and the native iOS / Android suites only when `scripts/ci-plan.ts` finds a
   changed file they cover (an unknown path, a root config file or `ci.yml` runs them all). A new
   directory or file kind gets a rule there, with a test. Pushes to `main` run everything.
-- Work in a worktree under `.worktrees/<branch>`; the main checkout stays on `main`.
+- Work in a worktree under `.worktrees/<dir>` (`pnpm wt:new <branch>`; after merge,
+  `pnpm wt:rm <branch>` or `pnpm wt:prune`); the main checkout stays on `main`, enforced for all
+  agents by `.githooks/` (`core.hooksPath`).
 - Conventional Commits (checked by commitlint), body lines at most 100 characters. Apps are versioned
   by changesets (private packages are versioned, never published to npm).

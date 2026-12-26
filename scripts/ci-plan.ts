@@ -18,7 +18,7 @@ export function planForFile(file: string): Plan {
   const rules: [RegExp, Partial<Plan>][] = [
     // Read by people or by the fast jobs only.
     [/\.md$/, {}],
-    [/^(docs|scripts|\.changeset)\//, {}],
+    [/^(docs|scripts|\.changeset|\.githooks|\.claude)\//, {}],
     [/^LICENSE$|^biome\.json$|^commitlint\.config\.js$|^\.gitignore$/, {}],
     // Every workflow but this one runs elsewhere; a change to CI itself runs everything.
     [/^\.github\/workflows\/ci\.yml$/, ALL],

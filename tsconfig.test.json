@@ -10,5 +10,5 @@
     "resolveJsonModule": true
   },
   "include": ["**/test/**/*.ts", "vitest.config.ts"],
-  "exclude": ["node_modules", "**/dist", ".worktrees", ".superpowers"]
+  "exclude": ["node_modules", "**/dist", ".worktrees", ".claude/worktrees", ".superpowers"]
 }
