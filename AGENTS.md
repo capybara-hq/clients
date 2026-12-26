@@ -5,9 +5,10 @@ Both are thin shells: they load a deployment's own web app and sign in through t
 They connect, show and manage no local devices (maintainer decision 2026-11-23: local devices are
 connected only with the `capybara-device` program). TypeScript, pnpm monorepo, Apache-2.0.
 
-The design lives in capybara-hq/core, not here: the plan is
-`docs/superpowers/plans/2026-11-19-desktop-client.md` and the spec
-`docs/superpowers/specs/2026-11-07-desktop-client-design.md` (the spec wins over the plan).
+The design lives in `capybara-hq/core` (sibling `../core` when checked out locally), not here: the
+plan is [`docs/superpowers/plans/2026-11-19-desktop-client.md`](https://github.com/capybara-hq/core/blob/main/docs/superpowers/plans/2026-11-19-desktop-client.md)
+and the spec is [`docs/superpowers/specs/2026-11-07-desktop-client-design.md`](https://github.com/capybara-hq/core/blob/main/docs/superpowers/specs/2026-11-07-desktop-client-design.md)
+(the spec wins over the plan).
 Skills in `.agents/skills/` (`onboarding`, `contributing`, `reviewing-prs`) are synced from
 `capybara-hq/.github`: edit them there.
 
@@ -77,8 +78,9 @@ apps/mobile/scripts/android-device-test.sh           # the same as CI runs it (d
 
 ## Work and commits
 
-- Changes reach `main` only through pull requests; the required status is `ci-ok`. Open a PR as a
-  draft while it is still changing: drafts run no CI, and marking the PR ready starts it.
+- Changes reach `main` only through pull requests; the required statuses are `ci-ok` and
+  `issue-linked`. Open a PR as a draft while it is still changing: drafts run no CI, and marking
+  the PR ready starts it.
 - CI on a PR runs lint, typecheck, the Linux tests and commitlint always; the macOS tests, the
   desktop e2e smoke and the native iOS / Android suites only when `scripts/ci-plan.ts` finds a
   changed file they cover (an unknown path, a root config file or `ci.yml` runs them all). A new
