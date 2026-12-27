@@ -53,6 +53,7 @@ pnpm e2e         # builds the desktop app and runs the Playwright smoke (apps/de
 pnpm verify --fast   # the local check before pushing: lint, i18n, brand, typecheck, tests (--json);
                      # CI on the PR (ci-ok) also runs the macOS / native tests it needs and is the gate
 pnpm verify      # optional: --fast plus the desktop e2e smoke
+pnpm doctor:env  # check environment (--json, --fix; use pnpm -s for clean JSON)
 pnpm wt:new <branch>   # start a task worktree (`pnpm wt:prune` cleans merged ones)
 pnpm changeset   # a version note for an app or package
 
