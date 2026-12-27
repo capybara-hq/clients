@@ -8,7 +8,6 @@ import { readFile } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { SHELL_CAPABILITY_KEYS } from "@capybara-hq/plugin-sdk";
-import { discover } from "@capybara-hq/shell";
 import {
   app,
   BrowserWindow,
@@ -30,14 +29,8 @@ import { autoUpdater } from "electron-updater";
 import { brand } from "../../brand.ts";
 import { CHROME_CAPABILITY_KEY } from "../shared/chrome-capability.ts";
 import { APP_SCHEME, platformFrom } from "../shared/protocol.ts";
-import {
-  appMenuTemplate,
-  createStartAtLogin,
-  type PlatformMenuState,
-  platformMenuTemplate,
-} from "./app-menu.ts";
 import { createAppProtocolHandler } from "./app-protocol.ts";
-import { backgroundOf, mainOverlayColors, overlayColors, resolveAppearance } from "./appearance.ts";
+import { backgroundOf, mainOverlayColors, resolveAppearance } from "./appearance.ts";
 import {
   createChromeCapability,
   createNotifyCapability,
@@ -45,60 +38,37 @@ import {
   type NotificationClass,
   openExternalOptions,
 } from "./capabilities.ts";
+import { type DeepLinkApp, installDeepLinks } from "./deep-links.ts";
 import {
-  createDeepLinkHandlers,
-  createDeepLinkRouter,
-  type DeepLinkApp,
-  installDeepLinks,
-} from "./deep-links.ts";
-import {
-  createDockIcon,
-  createDockIconCache,
-  type DockCacheFs,
-  fetchPlatformIcon,
-  isPng,
-  platformIconUrl,
-  pngDataUrl,
-} from "./dock.ts";
+  createDesktopChrome,
+  type LifecycleApp,
+  type MenuLike,
+  startAppLifecycle,
+} from "./desktop-shell.ts";
+import { createDockIconCache, type DockCacheFs, isPng } from "./dock.ts";
 import { createConfirmGate, createShellBridge, type IpcMainLike } from "./ipc.ts";
 import { createLocalPages } from "./local-pages.ts";
-import {
-  createPlistReader,
-  ensureManagedProfiles,
-  isAddressAllowed,
-  readManagedConfig,
-} from "./managed.ts";
-import { createOnboarding, type OnboardingWindow, platformName } from "./onboarding.ts";
-import { createOpenProfile } from "./open-profile.ts";
-import { type OverlayView, showOverlay } from "./overlay.ts";
-import {
-  type CookieJarLike,
-  createPreferences,
-  installPreferenceActions,
-  provisionalToFollow,
-} from "./preferences.ts";
+import { createPlistReader, readManagedConfig } from "./managed.ts";
+import type { OverlayView } from "./overlay.ts";
+import { type CookieJarLike, createPreferences } from "./preferences.ts";
+import { createProfileFlows } from "./profile-flows.ts";
 import { createProfileStore, type Profile, partitionFor, sweepAfterLoad } from "./profiles.ts";
-import { createProfileRemoval } from "./remove-profile.ts";
 import {
   hardenAnyContents,
-  hardenLocalContents,
   installDenyAllPermissions,
   LOCAL_PARTITION,
   localWebPreferences,
 } from "./security.ts";
-import { createSessionWatch, probeMeta, type SessionWindow } from "./session-watch.ts";
-import { createShellDialogs, type DialogWindow, dialogPlatformOf } from "./shell-dialog.ts";
-import { createSignIn, type FetchLike, REDIRECT_URI } from "./sign-in.ts";
-import { type CompletedSession, createSignOut, isLoginUrl, watchLogout } from "./sign-out.ts";
-import { createTrayController, type TrayLike } from "./tray.ts";
-import { createUiRefresh } from "./ui-refresh.ts";
-import { setupUpdates, updateNotice } from "./updates.ts";
-import { desktopUserAgent, machineNameFrom } from "./user-agent.ts";
+import type { SessionWindow } from "./session-watch.ts";
+import { createShellDialogs, type DialogWindow } from "./shell-dialog.ts";
+import type { FetchLike } from "./sign-in.ts";
+import { type CompletedSession, watchLogout } from "./sign-out.ts";
+import type { TrayLike } from "./tray.ts";
+import { desktopUserAgent } from "./user-agent.ts";
 import {
   createWindowManager,
   type ProfileSession,
   type ProfileTarget,
-  smallWindowControls,
   type WindowLike,
   windowChromeState,
 } from "./windows.ts";
@@ -151,6 +121,7 @@ function start(): void {
   });
 
   app.whenReady().then(() => {
+    const log = (message: string, err?: unknown) => console.error(message, err ?? "");
     const iconFile = (name: string) => join(app.getAppPath(), brand.icons, name);
     // Windows and Linux take the taskbar icon from the window: without it an unpackaged run shows
     // electron.exe's icon. macOS uses the bundle's (or, unpackaged, the Dock icon set below).
@@ -191,7 +162,7 @@ function start(): void {
       partitionsDir: join(app.getPath("userData"), "Partitions"),
       fs,
       join,
-      log: (message, err) => console.error(message, err ?? ""),
+      log,
     });
 
     // Theme and language (spec §6.10, §12): the profile's own cb-theme / NEXT_LOCALE cookies, the
@@ -203,7 +174,7 @@ function start(): void {
         session.fromPartition(partitionFor(p.id)).cookies as unknown as CookieJarLike,
       osLocale: () => app.getLocale(),
       onChange: () => preferencesChanged(),
-      log: (message, err) => console.error(message, err ?? ""),
+      log,
     });
     /** The stored profile (its last chrome@1 report) for one a caller may hold an old copy of. */
     const freshProfile = (p?: Pick<Profile, "id">): Profile | undefined =>
@@ -218,15 +189,16 @@ function start(): void {
     };
     const localeOf = (p?: Pick<Profile, "id">) => prefs.locale(freshProfile(p));
     /** The menus' language: the current profile's once one exists, else the app's, else the OS. */
-    const menuLocale = () => prefs.menuLocale(freshProfile(profiles.lastUsed()), visibleProfiles());
+    const menuLocale = () =>
+      prefs.menuLocale(freshProfile(profiles.lastUsed()), flows.visibleProfiles());
     /**
      * A theme or language changed (a toggle, a cookie the web wrote, a chrome@1 report, the OS):
      * every local page re-renders, the small window recolors, the menus follow the language.
      */
     function preferencesChanged(): void {
       localPages.push();
-      onboarding.refresh();
-      ui.stateChanged();
+      flows.onboarding.refresh();
+      chrome.stateChanged();
     }
     nativeTheme.on("updated", () => preferencesChanged());
 
@@ -260,20 +232,20 @@ function start(): void {
       describeFields: (profile) => bridge.describeFields(profile),
       onProfileClosed: (id) => bridge.dropSubscriptions(id),
       // The menus mark the platforms with an open window.
-      onProfileWindowsChanged: () => ui.stateChanged(),
+      onProfileWindowsChanged: () => chrome.stateChanged(),
       // Sign-out (spec §6.9): the partition's logout completion; the window's /login and its load
       // failures are the session watch's (spec §6.8).
       onPartitionPrepared: (profile, partition) =>
         watchLogout(
           session.fromPartition(partition) as unknown as CompletedSession,
           profile.base,
-          () => signOut.noteLoggedOut(profile.id),
+          () => flows.signOut.noteLoggedOut(profile.id),
         ),
       onProfileWindow: (profile, win) =>
-        sessionWatch.watch(profile, win as unknown as SessionWindow),
+        flows.sessionWatch.watch(profile, win as unknown as SessionWindow),
       onFocusProfile: (profile) => {
         profiles.setLastUsed(profile.id);
-        ui.stateChanged();
+        chrome.stateChanged();
       },
       // Only to each profile's own origin; the token exchange sets the same value itself.
       userAgent: desktopUserAgent(shellVersion, hostname()),
@@ -295,31 +267,6 @@ function start(): void {
       log: (message, err) => console.error(message, err),
     });
 
-    bridge.registerCapability(
-      SHELL_CAPABILITY_KEYS.notify,
-      createNotifyCapability({
-        Notification: Notification as unknown as NotificationClass,
-        // Through openProfile: a profile signed out since the notification gets its signed-out
-        // page, never a main window.
-        showProfile: (profile, url) => openProfile(profile, url),
-      }),
-    );
-    bridge.registerCapability(
-      SHELL_CAPABILITY_KEYS.openExternal,
-      createOpenExternalCapability({ openExternal: (url) => shell.openExternal(url) }),
-      openExternalOptions(brand.scheme),
-    );
-    bridge.registerCapability(
-      CHROME_CAPABILITY_KEY,
-      createChromeCapability({
-        // The last report per profile carries its colors to the local pages (spec §6.10).
-        onReport: (profile, appearance) => {
-          profiles.update(profile.id, { appearance });
-          preferencesChanged();
-        },
-        stored: (id) => profiles.get(id)?.appearance,
-      }),
-    );
     /** The profile partition's own fetch (its cookie jar, its webRequest listeners). */
     const partitionFetch = (profile: Profile): FetchLike => {
       const ses = session.fromPartition(partitionFor(profile.id));
@@ -331,33 +278,10 @@ function start(): void {
       await jar.remove(`${profile.base}/`, "cap_at");
       await jar.remove(`${profile.base}/`, "cap_rt");
     };
-    // signIn@1 needs a user activation but confirms nothing natively (spec §8).
-    const signIn = createSignIn({
-      openExternal: (url) => shell.openExternal(url),
-      // The partition's own fetch: the kernel's Set-Cookie lands in the profile's cookie jar.
-      fetchFor: partitionFetch,
-      getProfile: (id) => profiles.get(id),
-      // Windows on the expired page go back to their page; otherwise every window reloads.
-      onSignedIn: (profile, account) => {
-        if (sessionWatch.signedIn(profile.id, account)) windows.showProfile(profile);
-        else windows.reloadProfile(profile);
-      },
-      // A session the app did not want: its cookies go from the partition's jar as well.
-      clearSessionCookies,
-      // Its logout is the app's own: no sign-out note (sign-out.ts).
-      aroundLogout: (profileId, run) => signOut.suppress(profileId, run),
-      machineName: hostname(),
-      appVersion: shellVersion,
-      log: (message, err) => console.error(message, err ?? ""),
-    });
-    bridge.registerCapability(SHELL_CAPABILITY_KEYS.signIn, signIn.capability, {
-      activation: ["start"],
-    });
+
     // The local pages (small window, error overlay, shell dialogs) register here with their kind;
     // the features that own their actions install the handlers.
-    const localPages = createLocalPages({
-      log: (message, err) => console.error(message, err ?? ""),
-    });
+    const localPages = createLocalPages({ log });
     localPages.install(ipcMain as unknown as IpcMainLike);
     // The cached platform icons (by the hash in the icon URL); the dialogs show them as data: URLs.
     const iconCache = createDockIconCache(
@@ -390,122 +314,8 @@ function start(): void {
         version: shellVersion,
       }),
       workArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
-      log: (message, err) => console.error(message, err ?? ""),
+      log,
     });
-    const showDialog = shellDialogs.show;
-    bridge.install(ipcMain as unknown as IpcMainLike);
-    // The small window (spec §6.1): connect, found, waiting and signed-out, and the sign-in from
-    // there. A profile is saved only when its first sign-in completes (spec §6.3).
-    // The provisional profile whose sign-in began last: its partition gets the app's choices.
-    let begun: Profile | undefined;
-    const onboarding = createOnboarding({
-      localPages,
-      openWindow: (colors) => windows.openSmallWindow(colors).window as unknown as OnboardingWindow,
-      pageBase: (profile) => ({
-        locale: localeOf(profile),
-        appearance: appearanceOf(profile),
-        os: platform,
-        appName: brand.productName,
-        version: shellVersion,
-      }),
-      controls: smallWindowControls(platform),
-      colors: (appearance) => ({
-        background: backgroundOf(appearance),
-        symbol: overlayColors(appearance).symbolColor,
-      }),
-      discover: (base, signal) => discover(base, net.fetch as typeof fetch, signal),
-      platformIcon: async (deployment, icon) => {
-        const found = await fetchPlatformIcon(deployment, icon, {
-          fetch: net.fetch as typeof fetch,
-          ...iconCache,
-          log: (message, err) => console.error(message, err ?? ""),
-        });
-        if (!found) return {};
-        return { iconUrl: pngDataUrl(found.png), ...(found.hash ? { iconHash: found.hash } : {}) };
-      },
-      storedIcon: iconFor,
-      isAllowed: (address) => isAddressAllowed(managed, address),
-      findProfile: (base) => profiles.list().find((p) => p.base === base),
-      newId: () => randomUUID(),
-      signIn: {
-        ...signIn,
-        // Spec §6.10: the app's choices seed the partition before the sign-in can load anything
-        // in it (a cookie it holds already stays).
-        begin: (profile) => {
-          begun = profile;
-          void prefs.seed(profile);
-          return signIn.begin(profile);
-        },
-      },
-      redirectUri: REDIRECT_URI,
-      openExternal: (url) => shell.openExternal(url),
-      writeClipboard: (text) => clipboard.writeText(text),
-      saveProfile: (provisional, account) => {
-        // Saved meanwhile under another id (a managed profile): returned as is, not signed in.
-        const other = profiles.list().find((p) => p.base === provisional.base);
-        if (other && other.id !== provisional.id) return other;
-        const added = profiles.add({
-          id: provisional.id,
-          base: provisional.base,
-          origin: provisional.origin,
-          name: provisional.name,
-          ...(provisional.iconHash ? { iconHash: provisional.iconHash } : {}),
-        });
-        const saved = profiles.update(added.id, { signedIn: true, account }) ?? added;
-        // Its pages were app level until now: the app's choices win in its partition.
-        void prefs.seed(saved, { overwrite: true }).finally(() => prefs.watch(saved));
-        ui.profilesChanged();
-        return saved;
-      },
-      markSignedIn: (id, account) => {
-        const saved = profiles.update(id, { signedIn: true, account });
-        ui.stateChanged();
-        // A window still on the expired page goes back to its page.
-        sessionWatch.signedIn(id);
-        return saved;
-      },
-      openMain: (profile, home) => {
-        profiles.setLastUsed(profile.id);
-        windows.showProfile(profile, home ? `${profile.base}/` : undefined);
-        ui.stateChanged();
-      },
-      clearPartition: async (id) => {
-        const ses = session.fromPartition(partitionFor(id));
-        await ses.clearStorageData();
-        await ses.clearCache();
-      },
-      removeProfile: (id) => void removal.remove(id),
-      canRemove: () => managed.lockDeployments !== true,
-      machineName: machineNameFrom(hostname()),
-      log: (message, err) => console.error(message, err ?? ""),
-    });
-
-    // Under `lockDeployments` the app offers only the managed profiles (an older saved one stays
-    // on disk but is not offered).
-    const isVisible = (p: Profile): boolean =>
-      managed.lockDeployments !== true || isAddressAllowed(managed, p.base);
-    const visibleProfiles = (): Profile[] => profiles.list().filter(isVisible);
-
-    /**
-     * A profile's window (spec §6.3): signed in, its main window; signed out, the small window's
-     * signed-out page; never signed in (a managed profile), its found page.
-     */
-    const openProfile = createOpenProfile({
-      getProfile: (id) => profiles.get(id),
-      setLastUsed: (id) => profiles.setLastUsed(id),
-      showMain: (profile, url) => windows.showProfile(profile, url),
-      showSignedOut: (profile) => onboarding.showSignedOut(profile),
-      showFound: (profile) => onboarding.showFound(profile),
-    });
-
-    const openDefault = () => {
-      const visible = visibleProfiles();
-      const last = profiles.lastUsed();
-      const target = last && visible.some((p) => p.id === last.id) ? last : visible[0];
-      if (target) openProfile(target);
-      // First launch (of a managed install: with the first managed address ready).
-      else onboarding.openConnect(managed.profiles?.[0]);
-    };
 
     let quitting = false;
     const prepareQuit = () => {
@@ -513,162 +323,79 @@ function start(): void {
       windows.prepareQuit();
     };
 
-    // Tray, app menu and Dock icon: one refresh after anything that changes the profiles.
-    const startAtLogin = createStartAtLogin(app);
-    // Spec §6.3: from the app menu or the tray; never under `lockDeployments` (the offered
-    // profiles are then the managed ones).
-    const removal = createProfileRemoval({
-      getProfile: (id) => visibleProfiles().find((p) => p.id === id),
-      isRemovable: () => managed.lockDeployments !== true,
-      gate: confirmGate,
-      dialogParent: (id) => windows.dialogParent(id),
-      showDialog,
-      iconFor,
-      // The removal dialog speaks the language of the profile it removes (spec §12).
-      locale: (profileId) => localeOf({ id: profileId }),
-      closeProfileWindows: (id) => {
-        windows.closeProfileWindows(id);
-        onboarding.profileRemoved(id);
-        signOut.forget(id);
-      },
-      removeProfile: async (id) => {
-        // First: the partition's clearing must not put a cache entry back.
-        prefs.forget(id);
-        try {
-          await profiles.remove(id);
-        } catch (err) {
-          // The profile stays: follow its cookies again.
-          const kept = profiles.get(id);
-          if (kept) void prefs.watch(kept);
-          throw err;
-        }
-        // Windows and Linux already wait for this removal before quitting.
-        if (
-          platform === "macos" &&
-          !quitting &&
-          !BrowserWindow.getAllWindows().some((win) => win.isVisible() && !win.isMinimized())
-        ) {
-          openDefault();
-        }
-      },
-      onRemoved: () => ui.profilesChanged(),
-      log: (message, err) => console.error(message, err ?? ""),
-    });
-    // Sign-out (spec §6.9): the web's own 「退出登录」 (seen through the partition's logout and the
-    // next /login) and the 「平台」 menu's entry (a shell dialog, then the logout POST).
-    const signOut = createSignOut({
-      getProfile: (id) => profiles.get(id),
-      markSignedOut: (id) => profiles.update(id, { signedIn: false }),
-      showSignedOut: (profile) => onboarding.showSignedOut(profile),
-      closeProfileWindows: (id) => windows.closeProfileWindows(id),
-      hasProfileWindows: (id) => windows.hasProfileWindows(id),
-      // A window on /login (a client navigation that committed) or on the expired page that
-      // replaced it: a logout completion of the profile ends the sign-out at once.
-      showsLogin: (id) => {
-        const profile = profiles.get(id);
-        if (profile === undefined) return false;
-        return (
-          sessionWatch.showsExpired(id) ||
-          windows.profileUrls(id).some((u) => isLoginUrl(profile, u))
-        );
-      },
-      confirm: (profile) =>
-        shellDialogs.confirmSignOut(
-          windows.dialogParent(profile.id) ?? null,
-          dialogPlatformOf(profile, iconFor(profile)),
-          profile.id,
-        ),
-      fetchFor: partitionFetch,
-      clearSessionCookies,
-      onSignedOut: () => ui.stateChanged(),
-      gate: confirmGate,
-      log: (message, err) => console.error(message, err ?? ""),
-    });
-    // Errors after sign-in stay in the main window (spec §6.8): the expired and unreachable pages
-    // as an overlay of local page `main-error` over the window's web contents.
-    const sessionWatch = createSessionWatch({
-      showOverlay: (parent, o) =>
-        showOverlay(
-          {
-            createView: () =>
-              new WebContentsView({
-                webPreferences: localWebPreferences({
-                  preload: join(dist, "preload", "local.cjs"),
-                }),
-              }) as unknown as OverlayView,
-            localPages,
-            harden: (contents) =>
-              hardenLocalContents(contents as unknown as Parameters<typeof hardenLocalContents>[0]),
-            log: (message, err) => console.error(message, err ?? ""),
-          },
-          parent,
-          o,
-        ),
+    const flows = createProfileFlows({
+      platform,
+      productName: brand.productName,
+      shellVersion,
+      hostname: hostname(),
+      managed,
+      profiles,
+      prefs,
+      windows,
       localPages,
-      getProfile: (id) => profiles.get(id),
-      signOut,
-      signIn,
+      shellDialogs,
+      confirmGate,
+      iconCache,
+      iconFor,
+      appearanceOf,
+      localeOf,
+      ui: () => chrome,
+      fetch: net.fetch as typeof fetch,
+      partitionFetch,
+      clearSessionCookies,
+      clearPartition: async (id) => {
+        const ses = session.fromPartition(partitionFor(id));
+        await ses.clearStorageData();
+        await ses.clearCache();
+      },
       openExternal: (url) => shell.openExternal(url),
-      markSignedIn: (id, account) => {
-        const saved = profiles.update(id, { signedIn: true, account });
-        ui.stateChanged();
-        return saved;
-      },
-      // The small window first (closing the last window quits on Windows / Linux), then the window.
-      notSignedIn: (id, win) => {
-        if (profiles.get(id)) openProfile({ id });
-        windows.closeWindow(win as unknown as WindowLike);
-      },
-      popupPlatformMenu: (win) =>
-        Menu.buildFromTemplate(
-          platformMenuTemplate(menuState(), uiActions) as unknown as never,
-        ).popup({ window: win as unknown as BrowserWindow }),
-      probe: (profile) => probeMeta(partitionFetch(profile), profile.base),
+      writeClipboard: (text) => clipboard.writeText(text),
+      createOverlayView: () =>
+        new WebContentsView({
+          webPreferences: localWebPreferences({ preload: join(dist, "preload", "local.cjs") }),
+        }) as unknown as OverlayView,
+      newId: () => randomUUID(),
+      isQuitting: () => quitting,
+      hasVisibleWindow: () =>
+        BrowserWindow.getAllWindows().some((win) => win.isVisible() && !win.isMinimized()),
       schedule: (run, ms) => {
         const timer = setTimeout(run, ms);
         return () => clearTimeout(timer);
       },
       now: () => Date.now(),
-      pageBase: (profile) => ({
-        locale: localeOf(profile),
-        appearance: appearanceOf(profile),
-        os: platform,
-        appName: brand.productName,
-        version: shellVersion,
-      }),
-      platformOf: (profile) => {
-        const iconUrl = iconFor(profile);
-        return {
-          name: profile.name,
-          host: new URL(profile.origin).host,
-          ...(iconUrl ? { iconUrl } : {}),
-        };
-      },
-      controls: (win) => windowChromeState(platform, win).controls,
-      background: (profile) => backgroundOf(appearanceOf(profile)),
-      log: (message, err) => console.error(message, err ?? ""),
+      log,
     });
-    const uiActions = {
-      showProfile: (id: string) => {
-        const profile = visibleProfiles().find((p) => p.id === id);
-        if (!profile) return;
-        openProfile(profile);
-        ui.stateChanged();
-      },
-      addPlatform: () => {
-        onboarding.openConnect();
-      },
-      removeProfile: (id: string) => void removal.remove(id),
-      signOut: (id: string) => void signOut.confirmAndSignOut(id),
-      openWindow: () => {
-        if (!windows.focusLast(isVisible)) openDefault();
-      },
-      quit: () => app.quit(),
-      setStartAtLogin: (on: boolean) => {
-        startAtLogin.set(on);
-        ui.stateChanged();
-      },
-    };
+
+    bridge.registerCapability(
+      SHELL_CAPABILITY_KEYS.notify,
+      createNotifyCapability({
+        Notification: Notification as unknown as NotificationClass,
+        // Through openProfile: a profile signed out since the notification gets its signed-out
+        // page, never a main window.
+        showProfile: (profile, url) => flows.openProfile(profile, url),
+      }),
+    );
+    bridge.registerCapability(
+      SHELL_CAPABILITY_KEYS.openExternal,
+      createOpenExternalCapability({ openExternal: (url) => shell.openExternal(url) }),
+      openExternalOptions(brand.scheme),
+    );
+    bridge.registerCapability(
+      CHROME_CAPABILITY_KEY,
+      createChromeCapability({
+        // The last report per profile carries its colors to the local pages (spec §6.10).
+        onReport: (profile, appearance) => {
+          profiles.update(profile.id, { appearance });
+          preferencesChanged();
+        },
+        stored: (id) => profiles.get(id)?.appearance,
+      }),
+    );
+    bridge.registerCapability(SHELL_CAPABILITY_KEYS.signIn, flows.signIn.capability, {
+      activation: ["start"],
+    });
+    bridge.install(ipcMain as unknown as IpcMainLike);
+
     // trayTemplate.png (22 px) and trayTemplate@2x.png (44 px): macOS picks the @2x by itself and
     // shows either at 22 pt (the @1x size), the menu bar height; no resize.
     // macOS: the template glyph the menu bar tints. Elsewhere: the same glyph in the brand orange,
@@ -682,174 +409,70 @@ function start(): void {
       return { image, found: true };
     };
     const trayIcon = trayImage();
-    const tray = createTrayController({
+
+    // Tray, app menu and Dock icon: one refresh after anything that changes the profiles.
+    const chrome = createDesktopChrome({
+      productName: brand.productName,
+      lockDeployments: managed.lockDeployments === true,
+      visibleProfiles: flows.visibleProfiles,
+      lastUsedProfileId: () => profiles.lastUsed()?.id,
+      hasProfileWindows: (id) => windows.hasProfileWindows(id),
+      menuLocale,
+      openProfile: (profile) => flows.openProfile(profile),
+      addPlatform: () => flows.onboarding.openConnect(),
+      removeProfile: (id) => void flows.removal.remove(id),
+      signOut: (id) => void flows.signOut.confirmAndSignOut(id),
+      openWindow: () => {
+        if (!windows.focusLast(flows.isVisible)) flows.openDefault();
+      },
+      quit: () => app.quit(),
+      loginItemApp: app,
       createTray: () => new Tray(trayIcon.image) as unknown as TrayLike,
-      buildMenu: (template) => Menu.buildFromTemplate(template as unknown as never),
-      tooltip: brand.productName,
-      // Without the tray icon file the tray shows the name instead of an invisible image.
-      ...(trayIcon.found ? {} : { fallbackTitle: brand.productName }),
-      actions: uiActions,
-    });
-    const dockIcon = createDockIcon({
+      hasTrayIcon: trayIcon.found,
+      buildMenu: (template) =>
+        Menu.buildFromTemplate(template as unknown as never) as unknown as MenuLike,
+      setApplicationMenu: (menu) => Menu.setApplicationMenu(menu as unknown as Menu),
       fetch: net.fetch as typeof fetch,
-      setIcon: (png) => {
+      setDockIcon: (png) => {
         const image = nativeImage.createFromBuffer(Buffer.from(png));
         if (image.isEmpty()) throw new Error("the Dock icon could not be decoded");
         app.dock?.setIcon(image);
       },
-      restoreDefault: () => {
+      restoreDefaultDockIcon: () => {
         const file = iconFile("icon.png");
         if (fs.existsSync(file)) app.dock?.setIcon(nativeImage.createFromPath(file));
       },
-      ...iconCache,
-      log: (message, err) => console.error(message, err ?? ""),
-    });
-    // Unpackaged (dev) the Dock shows the generic Electron icon: set ours first; a platform's
-    // custom icon, applied later by `updateDock`, wins.
-    if (!app.isPackaged && process.platform === "darwin") dockIcon.init();
-    /** What the 「平台」 menu shows now (the app menu, and the overlay's 切换平台 popup). */
-    function menuState(): PlatformMenuState {
-      return {
-        locale: menuLocale(),
-        profiles: visibleProfiles().map((p) => ({
-          id: p.id,
-          name: p.name,
-          signedIn: p.signedIn,
-          open: windows.hasProfileWindows(p.id),
-        })),
-        activeId: profiles.lastUsed()?.id,
-        lockDeployments: managed.lockDeployments === true,
-      };
-    }
-    function render(): void {
-      const state = menuState();
-      tray.update(state);
-      Menu.setApplicationMenu(
-        Menu.buildFromTemplate(
-          appMenuTemplate(
-            {
-              ...state,
-              productName: brand.productName,
-              startAtLogin: startAtLogin.enabled(),
-            },
-            uiActions,
-          ) as unknown as never,
-        ),
-      );
-    }
-    const ui = createUiRefresh({
-      render,
-      updateDock: () => dockIcon.update(visibleProfiles()),
-      log: (message, err) => console.error(message, err ?? ""),
+      iconCache,
+      initDevDock: !app.isPackaged && process.platform === "darwin",
+      log,
     });
 
-    // `connect` only prefills the connect page; `open` only focuses an existing profile.
-    const deepLinkHandlers = createDeepLinkHandlers({
-      profiles: visibleProfiles,
-      isAllowedAddress: (address) => isAddressAllowed(managed, address),
-      openConnect: (prefill) => onboarding.openConnect(prefill),
-      showProfile: (profile, url) => openProfile(profile, url),
-    });
-
-    const router = createDeepLinkRouter({
+    startAppLifecycle({
+      app: app as unknown as LifecycleApp,
+      platform,
       scheme: brand.scheme,
-      onAuth: (cb) => signIn.handleCallback(cb),
-      ...deepLinkHandlers,
-      log: (message, err) => console.error(message, err ?? ""),
-    });
-    links.ready((url) => router.routeDeepLink(url));
-
-    // A second launch: a deep link in its arguments (Windows, Linux) is routed; otherwise the
-    // last window comes forward. On macOS links arrive through `open-url` instead.
-    app.on("second-instance", (_event, argv) => {
-      if (links.fromSecondInstance(argv)) return;
-      if (!windows.focusLast(isVisible)) openDefault();
-    });
-
-    // Any quit (⌘Q, the menus' Quit, the system's shutdown) closes the hidden windows for real.
-    app.on("before-quit", prepareQuit);
-
-    // The Dock click with no window in sight: the last focused window (hidden by its close, or
-    // minimized) comes back as it was; with none, the default window opens.
-    app.on("activate", (_event, hasVisibleWindows) => {
-      if (hasVisibleWindows) return;
-      if (!windows.focusLast(isVisible)) openDefault();
-    });
-
-    app.on("window-all-closed", () => {
-      // A removal closed the last window: the quit waits until its partition is cleared.
-      if (platform !== "macos") void removal.whenIdle().then(() => app.quit());
-    });
-
-    // The local pages' theme and language toggles (spec §6.10): the page's profile, else the app
-    // level. A provisional profile's pages are app level; its partition follows the app's choice.
-    const reseedProvisional = async () => {
-      const follower = provisionalToFollow(onboarding.current(), begun);
-      if (follower) await prefs.seed(follower, { overwrite: true });
-    };
-    installPreferenceActions({
-      localPages,
+      managed,
+      profiles,
       prefs,
-      getProfile: (id) => profiles.get(id),
+      windows,
+      localPages,
+      flows,
+      chrome,
+      links,
       appearanceOf,
-      afterAppLevel: reseedProvisional,
+      menuLocale,
+      prepareQuit,
+      fetch: net.fetch as typeof fetch,
+      ...(app.isPackaged
+        ? {
+            updates: {
+              autoUpdater,
+              Notification: Notification as unknown as NotificationClass,
+              logger: { info: console.info, error: console.error },
+            },
+          }
+        : {}),
+      log,
     });
-    for (const p of profiles.list()) void prefs.watch(p);
-
-    ui.profilesChanged();
-    openDefault();
-
-    // Managed profiles (spec §6.4) are ensured lazily and never block the start: each one that is
-    // not saved yet is discovered like an address typed on the connect page and saved (not signed
-    // in) when it answers; one that does not answer is tried again at the next launch.
-    void ensureManagedProfiles(managed.profiles ?? [], {
-      has: (base) => profiles.list().some((p) => p.base === base),
-      discover: async (base) => {
-        const found = await discover(base, net.fetch as typeof fetch);
-        if (!found.ok) return { ok: false };
-        const origin = new URL(found.base).origin;
-        const icon = platformIconUrl({ base: found.base, origin }, found.meta.icon);
-        return {
-          ok: true,
-          candidate: {
-            base: found.base,
-            origin,
-            name: platformName(found.meta, new URL(origin).host),
-            ...(icon?.hash ? { iconHash: icon.hash } : {}),
-          },
-        };
-      },
-      add: (candidate) => {
-        const added = profiles.add(candidate);
-        void prefs.seed(added).finally(() => prefs.watch(added));
-        return added;
-      },
-    }).then((added) => {
-      if (added > 0) ui.profilesChanged();
-    });
-
-    // electron-updater works only in a packaged app; an update installs on quit.
-    if (app.isPackaged) {
-      const updates = setupUpdates({
-        autoUpdater,
-        managed,
-        logger: { info: console.info, error: console.error },
-        // Once per version: a notification whose click restarts into the new version now.
-        onDownloaded: (info) => notice(info),
-      });
-      const notice = updateNotice({
-        Notification: Notification as unknown as NotificationClass,
-        get locale() {
-          return menuLocale();
-        },
-        // The updater closes every window before `before-quit`: no close may be a hide then.
-        restart: () => {
-          prepareQuit();
-          updates.restart();
-        },
-      });
-      app.on("will-quit", () => updates.dispose());
-      void updates.check();
-    }
   });
 }
