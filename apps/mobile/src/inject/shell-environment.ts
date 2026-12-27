@@ -458,8 +458,7 @@ export function androidTransport(win: Record<string, unknown>): NativeTransport 
     }
   }
 
-  port.addEventListener("message", (event) => {
-    let push: unknown;
+  function readPortMessage(event: unknown): Record<string, unknown> | null {
     try {
       // Only the platform dispatches on this port. Its event carries `data` as an own value (read
       // from the descriptor, so no getter runs), or it is a MessageEvent whose `data` getter is
@@ -467,40 +466,48 @@ export function androidTransport(win: Record<string, unknown>): NativeTransport 
       const own = ownDescriptor(event, "data");
       let data: unknown;
       if (own) {
-        if (!("value" in own)) return;
+        if (!("value" in own)) return null;
         data = own.value;
       } else if (messageData) {
         data = apply(messageData, event, []);
       } else {
-        return;
+        return null;
       }
-      push = typeof data === "string" ? parse(data) : undefined;
+      const push = typeof data === "string" ? parse(data) : undefined;
+      return typeof push === "object" && push !== null ? (push as Record<string, unknown>) : null;
     } catch {
-      return;
+      return null;
     }
-    if (typeof push !== "object" || push === null) return;
-    const p = push as Record<string, unknown>;
+  }
+
+  function handlePostMessage(p: Record<string, unknown>): void {
+    const id = hasOwn(p, "id") ? p.id : undefined;
+    const url = hasOwn(p, "url") ? p.url : undefined;
+    const body = hasOwn(p, "body") ? p.body : undefined;
+    // DELETE: a removed profile's push registration (no body); absent is the sign-in POST.
+    const method = hasOwn(p, "method") ? p.method : "POST";
+    if (typeof id !== "string" || typeof url !== "string") return;
+    if (body !== null && typeof body !== "string") return;
+    if (method !== "POST" && !(method === "DELETE" && body === null)) return;
+    runPost(method, url, body, (ok, status, hasAccount) => {
+      const result = bare();
+      result.type = "post-result";
+      result.docId = docId;
+      result.id = id;
+      result.ok = ok;
+      result.status = status;
+      result.hasAccount = hasAccount;
+      post(stringify(result));
+    });
+  }
+
+  port.addEventListener("message", (event) => {
+    const p = readPortMessage(event);
+    if (!p) return;
     // A sign-in post first, reading own members only: a lookup of a member it lacks would walk to
     // `Object.prototype`, where a page getter could read the body.
     if (hasOwn(p, "type") && p.type === "post") {
-      const id = hasOwn(p, "id") ? p.id : undefined;
-      const url = hasOwn(p, "url") ? p.url : undefined;
-      const body = hasOwn(p, "body") ? p.body : undefined;
-      // DELETE: a removed profile's push registration (no body); absent is the sign-in POST.
-      const method = hasOwn(p, "method") ? p.method : "POST";
-      if (typeof id !== "string" || typeof url !== "string") return;
-      if (body !== null && typeof body !== "string") return;
-      if (method !== "POST" && !(method === "DELETE" && body === null)) return;
-      runPost(method, url, body, (ok, status, hasAccount) => {
-        const result = bare();
-        result.type = "post-result";
-        result.docId = docId;
-        result.id = id;
-        result.ok = ok;
-        result.status = status;
-        result.hasAccount = hasAccount;
-        post(stringify(result));
-      });
+      handlePostMessage(p);
       return;
     }
     if ((p.type === "reply" || p.type === "denied") && typeof p.callId === "string") {
@@ -551,6 +558,14 @@ function main(): void {
       ? Object.getOwnPropertyDescriptor(activationClass.prototype, "isActive")?.get
       : undefined;
   const randomUUID = crypto.randomUUID.bind(crypto);
+  // Android: only the top frame takes its port (off its window); a same-origin frame keeps its
+  // own, whose posts the gate drops and which never receives the top document's pushes.
+  let transport: NativeTransport | null;
+  if (init?.platform === "android") {
+    transport = win.top === win ? androidTransport(win) : null;
+  } else {
+    transport = iosTransport(win);
+  }
   bootShellEnvironment({
     init,
     target: win,
@@ -561,14 +576,7 @@ function main(): void {
       activationGetter && activationObject
         ? activationGetter.call(activationObject) === true
         : false,
-    // Android: only the top frame takes its port (off its window); a same-origin frame keeps its
-    // own, whose posts the gate drops and which never receives the top document's pushes.
-    transport:
-      init?.platform === "android"
-        ? win.top === win
-          ? androidTransport(win)
-          : null
-        : iosTransport(win),
+    transport,
     baseUrl: () => String((win.location as { href?: unknown } | undefined)?.href ?? ""),
     onRestore: (listener) => {
       const target = win as unknown as {

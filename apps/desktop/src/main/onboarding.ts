@@ -286,6 +286,30 @@ export function createOnboarding(deps: OnboardingDeps) {
     }
   }
 
+  async function discoverDeployment(base: string, signal: AbortSignal): Promise<DiscoveryResult> {
+    try {
+      return await deps.discover(base, signal);
+    } catch (err) {
+      log("discovery failed", err instanceof Error ? err.name : undefined);
+      return { ok: false, error: "unreachable" };
+    }
+  }
+
+  async function resolveIcon(
+    existing: Profile | undefined,
+    origin: string,
+    result: Extract<DiscoveryResult, { ok: true }>,
+  ): Promise<{ iconUrl?: string; iconHash?: string }> {
+    const storedIcon = existing ? deps.storedIcon(existing) : undefined;
+    if (storedIcon) return { iconUrl: storedIcon };
+    try {
+      return await deps.platformIcon({ base: result.base, origin }, result.meta.icon);
+    } catch (err) {
+      log("could not fetch the platform icon", err instanceof Error ? err.name : undefined);
+      return {};
+    }
+  }
+
   async function submit(raw: string): Promise<void> {
     stopDiscovery();
     void dropTarget();
@@ -303,14 +327,9 @@ export function createOnboarding(deps: OnboardingDeps) {
     const abort = new AbortController();
     discovery = { seq, abort };
     setPage("connect", { busy: true });
-    let result: DiscoveryResult;
-    try {
-      result = await deps.discover(address.base, abort.signal);
-    } catch (err) {
-      log("discovery failed", err instanceof Error ? err.name : undefined);
-      result = { ok: false, error: "unreachable" };
-    }
-    if (seq !== discoverySeq || abort.signal.aborted || !win) return;
+    const result = await discoverDeployment(address.base, abort.signal);
+    const isStale = () => seq !== discoverySeq || abort.signal.aborted || !win;
+    if (isStale()) return;
     if (!result.ok) return fail(result.error, host);
 
     const existing = deps.findProfile(result.base);
@@ -322,20 +341,8 @@ export function createOnboarding(deps: OnboardingDeps) {
       closeWindow();
       return;
     }
-    let icon: { iconUrl?: string; iconHash?: string } = {};
-    const storedIcon = existing ? deps.storedIcon(existing) : undefined;
-    if (storedIcon) icon = { iconUrl: storedIcon };
-    else {
-      try {
-        icon = await deps.platformIcon(
-          { base: result.base, origin: address.origin },
-          result.meta.icon,
-        );
-      } catch (err) {
-        log("could not fetch the platform icon", err instanceof Error ? err.name : undefined);
-      }
-    }
-    if (seq !== discoverySeq || abort.signal.aborted || !win) return;
+    const icon = await resolveIcon(existing, address.origin, result);
+    if (isStale()) return;
     discovery = undefined;
 
     const name = platformName(result.meta, host);

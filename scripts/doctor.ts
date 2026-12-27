@@ -52,124 +52,138 @@ export function findUpstream(raw: string): { remote: string; fork: boolean } | n
   return { remote: hit.name, fork: hit.name !== "origin" };
 }
 
-export function runDoctor(env: DoctorEnv): Check[] {
-  const checks: Check[] = [];
-
-  const nodeMajor = major(env.nodeVersion);
-  const nodeOk = nodeMajor >= 24;
-  checks.push({
+function checkNode(env: DoctorEnv): Check {
+  const ok = major(env.nodeVersion) >= 24;
+  return {
     id: "node",
     title: "Node.js >= 24",
-    status: nodeOk ? "pass" : "fail",
+    status: ok ? "pass" : "fail",
     detail: `found ${env.nodeVersion}`,
-    ...(nodeOk ? {} : { fix: "Install Node.js 24 (for example with nvm, fnm or mise)." }),
-  });
+    ...(ok ? {} : { fix: "Install Node.js 24 (for example with nvm, fnm or mise)." }),
+  };
+}
 
+function checkPnpm(env: DoctorEnv): Check {
   const pnpm = env.exec("pnpm", ["--version"]);
-  const pnpmOk = pnpm.status === 0 && major(pnpm.stdout) === 10;
-  checks.push({
+  const ok = pnpm.status === 0 && major(pnpm.stdout) === 10;
+  return {
     id: "pnpm",
     title: "pnpm 10",
-    status: pnpmOk ? "pass" : "fail",
+    status: ok ? "pass" : "fail",
     detail: pnpm.status === 0 ? `found ${pnpm.stdout.trim()}` : "pnpm not found",
-    ...(pnpmOk
+    ...(ok
       ? {}
       : { fix: "Install pnpm 10: corepack enable && corepack prepare pnpm@10 --activate" }),
-  });
+  };
+}
 
+function checkDeps(env: DoctorEnv): Check {
   const installed = env.readFile("node_modules/.pnpm/lock.yaml");
   const lock = env.readFile("pnpm-lock.yaml");
-  const depsOk = installed !== null && lock !== null && installed === lock;
-  checks.push({
+  const ok = installed !== null && lock !== null && installed === lock;
+  let detail: string;
+  if (ok) detail = "node_modules matches pnpm-lock.yaml";
+  else if (installed === null) detail = "dependencies are not installed";
+  else detail = "node_modules differs from pnpm-lock.yaml";
+  return {
     id: "deps",
     title: "Dependencies match the lockfile",
-    status: depsOk ? "pass" : "fail",
-    detail: depsOk
-      ? "node_modules matches pnpm-lock.yaml"
-      : installed === null
-        ? "dependencies are not installed"
-        : "node_modules differs from pnpm-lock.yaml",
-    ...(depsOk ? {} : { fix: "pnpm install" }),
-  });
+    status: ok ? "pass" : "fail",
+    detail,
+    ...(ok ? {} : { fix: "pnpm install" }),
+  };
+}
 
-  const linkOk = env.isSymlinkTo(".claude/skills", "../.agents/skills");
-  checks.push({
+function checkSkillsLink(env: DoctorEnv): Check {
+  const ok = env.isSymlinkTo(".claude/skills", "../.agents/skills");
+  return {
     id: "skills-link",
     title: ".claude/skills symlink",
-    status: linkOk ? "pass" : "fail",
-    detail: linkOk
+    status: ok ? "pass" : "fail",
+    detail: ok
       ? ".claude/skills -> ../.agents/skills"
       : ".claude/skills is not a symlink to ../.agents/skills",
-    ...(linkOk
+    ...(ok
       ? {}
       : {
           fix: "Run `git config core.symlinks true` and re-checkout the file: rm -rf .claude/skills && git checkout -- .claude/skills",
         }),
-  });
+  };
+}
 
+function checkGitHooks(env: DoctorEnv): Check {
   const hooksPath = env.exec("git", ["config", "--get", "core.hooksPath"]);
   const hooksVal = hooksPath.stdout.trim();
-  const hooksOk = hooksPath.status === 0 && hooksVal === ".githooks";
-  checks.push({
+  const ok = hooksPath.status === 0 && hooksVal === ".githooks";
+  let detail: string;
+  if (ok) detail = "core.hooksPath is .githooks";
+  else if (hooksPath.status === 0 && hooksVal !== "") {
+    detail = `core.hooksPath is "${hooksVal}", expected ".githooks"`;
+  } else detail = "core.hooksPath is not set (.githooks are inactive)";
+  return {
     id: "git-hooks",
     title: "Git branch-safety hooks",
-    status: hooksOk ? "pass" : "fail",
-    detail: hooksOk
-      ? "core.hooksPath is .githooks"
-      : hooksPath.status === 0 && hooksVal !== ""
-        ? `core.hooksPath is "${hooksVal}", expected ".githooks"`
-        : "core.hooksPath is not set (.githooks are inactive)",
-    ...(hooksOk ? {} : { fix: "node .githooks/install.mjs --force" }),
-  });
+    status: ok ? "pass" : "fail",
+    detail,
+    ...(ok ? {} : { fix: "node .githooks/install.mjs --force" }),
+  };
+}
 
+function checkRemotes(env: DoctorEnv): Check {
   const remotes = env.exec("git", ["config", "--get-regexp", "^remote\\..+\\.url$"]);
   const upstream = findUpstream(remotes.stdout);
-  checks.push({
+  let detail: string;
+  if (upstream === null) detail = `no remote points to github.com/capybara-hq/${REPO}`;
+  else if (upstream.fork) detail = `fork clone; upstream is "${upstream.remote}"`;
+  else detail = 'main repository; upstream is "origin"';
+  return {
     id: "remotes",
     title: "Upstream remote",
     status: upstream !== null ? "pass" : "fail",
-    detail:
-      upstream === null
-        ? `no remote points to github.com/capybara-hq/${REPO}`
-        : upstream.fork
-          ? `fork clone; upstream is "${upstream.remote}"`
-          : 'main repository; upstream is "origin"',
+    detail,
     ...(upstream === null
       ? { fix: `git remote add upstream https://github.com/capybara-hq/${REPO}.git` }
       : {}),
-  });
+  };
+}
 
+function checkGitIdentity(env: DoctorEnv): Check {
   const name = env.exec("git", ["config", "user.name"]);
   const email = env.exec("git", ["config", "user.email"]);
-  const identityOk =
+  const ok =
     name.status === 0 &&
     name.stdout.trim() !== "" &&
     email.status === 0 &&
     email.stdout.trim() !== "";
-  checks.push({
+  return {
     id: "git-identity",
     title: "Git identity",
-    status: identityOk ? "pass" : "fail",
-    detail: identityOk
+    status: ok ? "pass" : "fail",
+    detail: ok
       ? `${name.stdout.trim()} <${email.stdout.trim()}>`
       : "git user.name or user.email is not set",
-    ...(identityOk
+    ...(ok
       ? {}
       : {
           fix: 'git config --global user.name "Your Name" && git config --global user.email "you@example.com"',
         }),
-  });
+  };
+}
 
+function checkGh(env: DoctorEnv): Check {
   const ghVersion = env.exec("gh", ["--version"]);
   const ghAuth = ghVersion.status === 0 ? env.exec("gh", ["auth", "status"]) : null;
-  const ghOk = ghAuth !== null && ghAuth.status === 0;
-  checks.push({
+  const ok = ghAuth !== null && ghAuth.status === 0;
+  let detail: string;
+  if (ghAuth === null) detail = "gh not installed";
+  else if (ok) detail = "gh is authenticated";
+  else detail = "gh is not logged in";
+  return {
     id: "gh",
     title: "GitHub CLI logged in",
-    status: ghOk ? "pass" : "warn",
-    detail:
-      ghAuth === null ? "gh not installed" : ghOk ? "gh is authenticated" : "gh is not logged in",
-    ...(ghOk
+    status: ok ? "pass" : "warn",
+    detail,
+    ...(ok
       ? {}
       : {
           fix:
@@ -177,9 +191,20 @@ export function runDoctor(env: DoctorEnv): Check[] {
               ? "Install the GitHub CLI (https://cli.github.com), then run `gh auth login`."
               : "gh auth login",
         }),
-  });
+  };
+}
 
-  return checks;
+export function runDoctor(env: DoctorEnv): Check[] {
+  return [
+    checkNode(env),
+    checkPnpm(env),
+    checkDeps(env),
+    checkSkillsLink(env),
+    checkGitHooks(env),
+    checkRemotes(env),
+    checkGitIdentity(env),
+    checkGh(env),
+  ];
 }
 
 /** Prints the checks (human-readable or the JSON contract) and returns the exit code: 0 iff no `fail`. */

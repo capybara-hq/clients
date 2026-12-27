@@ -14,7 +14,7 @@
   "scripts": {
     "prepare": "node .githooks/install.mjs",
     "doctor:env": "node scripts/doctor.ts",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings .",
     "format": "biome check --write .",
     "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p apps/desktop/e2e/tsconfig.json",
     "test": "vitest run",
@@ -22,6 +22,7 @@
     "changeset": "changeset",
     "version-packages": "changeset version",
     "check:i18n": "node packages/shell/scripts/check-i18n.ts",
+    "check:code-size": "node scripts/check-code-size.ts",
     "e2e": "pnpm --filter @capybara-hq/desktop build && node apps/desktop/node_modules/electron/install.js && playwright test --config apps/desktop/e2e/playwright.config.ts",
     "wt:new": "node scripts/worktree.ts new",
     "wt:rm": "node scripts/worktree.ts rm",

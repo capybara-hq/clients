@@ -233,6 +233,125 @@ export async function startFakeDeployment(
     });
   };
 
+  const mergeMeta = (base: Record<string, unknown>, over?: Record<string, unknown>) => {
+    const out = { ...base, ...over };
+    for (const k of Object.keys(out)) if (out[k] === null && over && k in over) delete out[k];
+    return out;
+  };
+
+  const handleMeta = (res: ServerResponse) => {
+    const body = mergeMeta(
+      {
+        name: "Fake Deployment",
+        icon: "/icon.png?v=abc123",
+        icons: { app: "/icon.png?v=abc123", maskable: null, favicon: null },
+        features: mergeMeta({ appSignIn: true }, options.features),
+      },
+      options.meta,
+    );
+    return send(res, options.metaStatus ?? 200, options.metaRaw ?? JSON.stringify(body), {
+      "content-type": options.metaRaw === undefined ? "application/json" : "text/html",
+      "cache-control": "no-store",
+    });
+  };
+
+  const handleLogout = (req: IncomingMessage, res: ServerResponse, cookie: string) => {
+    if (req.headers["x-capybara-csrf"] !== "1") return send(res, 403, "");
+    for (const s of sessions) if (cookie.includes(`${COOKIE_NAME}=${s}`)) sessions.delete(s);
+    fake.logouts += 1;
+    const clear = `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+    if (fake.holdLogoutBody) {
+      fake.holdLogoutBody = false;
+      res.writeHead(200, {
+        "content-type": "application/json",
+        "content-length": "2",
+        "set-cookie": clear,
+      });
+      res.flushHeaders();
+      heldLogout = () => res.end("{}");
+      return;
+    }
+    return send(res, 204, "", { "set-cookie": clear });
+  };
+
+  const handlePageRoute = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    signedIn: boolean,
+  ): boolean => {
+    switch (url.pathname) {
+      case "/login":
+        send(res, 200, html(`<h1 id="login-page">login</h1>`), { "content-type": "text/html" });
+        return true;
+      case "/protected":
+        if (!signedIn) send(res, 302, "", { location: "/login?returnTo=%2Fprotected" });
+        else {
+          send(res, 200, html(`<h1 id="auth">protected:${FAKE_ACCOUNT.displayName}</h1>`), {
+            "content-type": "text/html",
+            "cache-control": "no-store",
+          });
+        }
+        return true;
+      case "/ua":
+        send(res, 200, String(req.headers["user-agent"] ?? ""), { "content-type": "text/plain" });
+        return true;
+      case "/hop":
+        send(res, 302, "", { location: `${url.searchParams.get("to") ?? ""}/ua` });
+        return true;
+      case "/frame":
+      case "/plugin-ui/x/frame":
+        send(res, 200, FRAME_PAGE, { "content-type": "text/html" });
+        return true;
+      case "/":
+        send(res, 200, rootPage(signedIn, peer), {
+          "content-type": "text/html",
+          "cache-control": "no-store",
+        });
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  const handleApiRoute = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    method: string,
+    cookie: string,
+  ): boolean => {
+    if (url.pathname === "/api/v1/meta") {
+      handleMeta(res);
+      return true;
+    }
+    if (url.pathname === "/icon.png") {
+      send(res, 200, PNG, { "content-type": "image/png" });
+      return true;
+    }
+    if (url.pathname === "/apps/authorize") {
+      const query = Object.fromEntries(url.searchParams);
+      fake.authorize.push({ query });
+      if (query.state && query.code_challenge) challenges.set(query.state, query.code_challenge);
+      send(res, 200, html("<p>authorize</p>"), { "content-type": "text/html" });
+      return true;
+    }
+    if (url.pathname === "/api/v1/app-auth/token" && method === "POST") {
+      void token(req, res);
+      return true;
+    }
+    if (url.pathname === "/api/v1/auth/login") {
+      fake.loginHits += 1;
+      send(res, 200, "{}", { "content-type": "application/json" });
+      return true;
+    }
+    if (url.pathname === "/api/v1/auth/logout" && method === "POST") {
+      handleLogout(req, res, cookie);
+      return true;
+    }
+    return false;
+  };
+
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://fake");
     const method = req.method ?? "GET";
@@ -247,91 +366,8 @@ export async function startFakeDeployment(
     if (fake.down && (url.pathname === "/" || url.pathname === "/api/v1/meta")) {
       return send(res, 503, "unavailable", { "content-type": "text/plain" });
     }
-    if (url.pathname === "/api/v1/meta") {
-      const merge = (base: Record<string, unknown>, over?: Record<string, unknown>) => {
-        const out = { ...base, ...over };
-        for (const k of Object.keys(out)) if (out[k] === null && over && k in over) delete out[k];
-        return out;
-      };
-      const body = merge(
-        {
-          name: "Fake Deployment",
-          icon: "/icon.png?v=abc123",
-          icons: { app: "/icon.png?v=abc123", maskable: null, favicon: null },
-          features: merge({ appSignIn: true }, options.features),
-        },
-        options.meta,
-      );
-      return send(res, options.metaStatus ?? 200, options.metaRaw ?? JSON.stringify(body), {
-        "content-type": options.metaRaw === undefined ? "application/json" : "text/html",
-        "cache-control": "no-store",
-      });
-    }
-    if (url.pathname === "/icon.png") return send(res, 200, PNG, { "content-type": "image/png" });
-    if (url.pathname === "/apps/authorize") {
-      const query = Object.fromEntries(url.searchParams);
-      fake.authorize.push({ query });
-      if (query.state && query.code_challenge) challenges.set(query.state, query.code_challenge);
-      return send(res, 200, html("<p>authorize</p>"), { "content-type": "text/html" });
-    }
-    if (url.pathname === "/api/v1/app-auth/token" && method === "POST") {
-      void token(req, res);
-      return;
-    }
-    if (url.pathname === "/api/v1/auth/login") {
-      fake.loginHits += 1;
-      return send(res, 200, "{}", { "content-type": "application/json" });
-    }
-    if (url.pathname === "/api/v1/auth/logout" && method === "POST") {
-      if (req.headers["x-capybara-csrf"] !== "1") return send(res, 403, "");
-      for (const s of sessions) if (cookie.includes(`${COOKIE_NAME}=${s}`)) sessions.delete(s);
-      fake.logouts += 1;
-      const clear = `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
-      if (fake.holdLogoutBody) {
-        fake.holdLogoutBody = false;
-        res.writeHead(200, {
-          "content-type": "application/json",
-          "content-length": "2",
-          "set-cookie": clear,
-        });
-        res.flushHeaders();
-        heldLogout = () => res.end("{}");
-        return;
-      }
-      return send(res, 204, "", { "set-cookie": clear });
-    }
-    if (url.pathname === "/login") {
-      return send(res, 200, html(`<h1 id="login-page">login</h1>`), {
-        "content-type": "text/html",
-      });
-    }
-    if (url.pathname === "/protected") {
-      if (!signedIn) {
-        return send(res, 302, "", { location: "/login?returnTo=%2Fprotected" });
-      }
-      return send(res, 200, html(`<h1 id="auth">protected:${FAKE_ACCOUNT.displayName}</h1>`), {
-        "content-type": "text/html",
-        "cache-control": "no-store",
-      });
-    }
-    if (url.pathname === "/ua") {
-      return send(res, 200, String(req.headers["user-agent"] ?? ""), {
-        "content-type": "text/plain",
-      });
-    }
-    if (url.pathname === "/hop") {
-      const to = url.searchParams.get("to") ?? "";
-      return send(res, 302, "", { location: `${to}/ua` });
-    }
-    if (url.pathname === "/frame" || url.pathname === "/plugin-ui/x/frame") {
-      return send(res, 200, FRAME_PAGE, { "content-type": "text/html" });
-    }
-    if (url.pathname === "/") {
-      return send(res, 200, rootPage(signedIn, peer), {
-        "content-type": "text/html",
-        "cache-control": "no-store",
-      });
-    }
+    if (handleApiRoute(req, res, url, method, cookie)) return;
+    if (handlePageRoute(req, res, url, signedIn)) return;
     send(res, 404, "not found");
   });
 

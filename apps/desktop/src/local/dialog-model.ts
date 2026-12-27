@@ -26,11 +26,11 @@ export interface DialogButton {
 /** The buttons in the given order (cancel first, the confirming button last). */
 export function dialogButtons(state: DialogState): DialogButton[] {
   const buttons = Array.isArray(state.buttons) ? state.buttons : [];
+  const confirmVariant: DialogButton["variant"] = state.tone === "danger" ? "danger" : "primary";
   return buttons.map((label, index) => ({
     index,
     label: String(label),
-    variant:
-      index === state.confirmId ? (state.tone === "danger" ? "danger" : "primary") : "secondary",
+    variant: index === state.confirmId ? confirmVariant : "secondary",
     focus: index === state.cancelId,
   }));
 }

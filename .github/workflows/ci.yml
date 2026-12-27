@@ -69,6 +69,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm check:i18n
       - run: pnpm --filter @capybara-hq/mobile check:brand
+      - run: pnpm check:code-size
 
   typecheck:
     if: ${{ !github.event.pull_request.draft }}
