@@ -127,6 +127,88 @@ export function createSignIn<P extends SignInProfile>(deps: SignInDeps<P>): Sign
     for (const [state, at] of used) if (now - at > SIGN_IN_TTL_MS) used.delete(state);
   }
 
+  function extractAuthCode(
+    answer: AuthAnswer,
+    expected: { state: string; base: string; createdAt: number },
+  ): { ok: true; code: string } | { ok: false; outcome: "cancelled" | "failed" } {
+    if ("cancelled" in answer) return { ok: false, outcome: "cancelled" };
+    const link =
+      typeof answer.callback === "string" ? parseDeepLink(answer.callback, deps.scheme) : null;
+    if (link?.kind !== "auth") {
+      log("sign-in callback refused (not a callback link)");
+      return { ok: false, outcome: "failed" };
+    }
+    const verdict = checkCallback(link, expected, deps.now());
+    if (verdict !== "ok") {
+      log(`sign-in callback refused (${verdict})`);
+      return { ok: false, outcome: "failed" };
+    }
+    if (link.error !== undefined) {
+      return { ok: false, outcome: link.error === "access_denied" ? "cancelled" : "failed" };
+    }
+    if (typeof link.code !== "string") return { ok: false, outcome: "failed" };
+    return { ok: true, code: link.code };
+  }
+
+  async function verifyProfileOrigin(profileId: string, profile: P): Promise<boolean> {
+    // Removed or re-pointed meanwhile: the attempt belonged to the profile as it was.
+    const now = stored(profileId);
+    if (!now || now.base !== profile.base || now.origin !== profile.origin) {
+      log("sign-in callback refused (profile gone)");
+      return false;
+    }
+    // The exchange runs in the profile's top document: only on its own origin.
+    let origin: string | null;
+    try {
+      origin = await deps.currentOrigin(profileId);
+    } catch {
+      origin = null;
+    }
+    if (origin !== profile.origin) {
+      log("sign-in callback refused (profile off its origin)");
+      return false;
+    }
+    return true;
+  }
+
+  async function exchangeCode(
+    profileId: string,
+    base: string,
+    code: string,
+    verifier: string,
+  ): Promise<SignInOutcome> {
+    let result: ExchangeResult;
+    try {
+      result = await deps.exchange(profileId, {
+        url: `${base}${TOKEN_PATH}`,
+        body: JSON.stringify({ code, codeVerifier: verifier, redirectUri }),
+      });
+    } catch {
+      log("sign-in exchange failed");
+      return "failed";
+    }
+    if (!result.ok) {
+      log(`sign-in exchange refused (${Number(result.status) || 0})`);
+      return "failed";
+    }
+    if (!result.hasAccount) {
+      // A 2xx may have set the session cookie: end that session before reporting the failure.
+      log("sign-in exchange answered without an account");
+      try {
+        await deps.revoke(profileId, { url: `${base}${LOGOUT_PATH}` });
+      } catch {
+        log("sign-in revoke failed");
+      }
+      return "failed";
+    }
+    try {
+      await deps.reload(profileId);
+    } catch {
+      log("reloading after sign-in failed");
+    }
+    return "signedIn";
+  }
+
   /** One attempt for the stored profile `profileId`; never rejects. */
   async function attempt(profileId: string): Promise<SignInOutcome> {
     const profile = stored(profileId);
@@ -156,70 +238,10 @@ export function createSignIn<P extends SignInProfile>(deps: SignInDeps<P>): Sign
       log("sign-in could not open the browser");
       return "failed";
     }
-    if ("cancelled" in answer) return "cancelled";
-
-    const link =
-      typeof answer.callback === "string" ? parseDeepLink(answer.callback, deps.scheme) : null;
-    if (link?.kind !== "auth") {
-      log("sign-in callback refused (not a callback link)");
-      return "failed";
-    }
-    const verdict = checkCallback(link, { state, base, createdAt }, deps.now());
-    if (verdict !== "ok") {
-      log(`sign-in callback refused (${verdict})`);
-      return "failed";
-    }
-    if (link.error !== undefined) return link.error === "access_denied" ? "cancelled" : "failed";
-    if (typeof link.code !== "string") return "failed";
-
-    // Removed or re-pointed meanwhile: the attempt belonged to the profile as it was.
-    const now = stored(profileId);
-    if (!now || now.base !== base || now.origin !== profile.origin) {
-      log("sign-in callback refused (profile gone)");
-      return "failed";
-    }
-    // The exchange runs in the profile's top document: only on its own origin.
-    let origin: string | null;
-    try {
-      origin = await deps.currentOrigin(profileId);
-    } catch {
-      origin = null;
-    }
-    if (origin !== profile.origin) {
-      log("sign-in callback refused (profile off its origin)");
-      return "failed";
-    }
-
-    let result: ExchangeResult;
-    try {
-      result = await deps.exchange(profileId, {
-        url: `${base}${TOKEN_PATH}`,
-        body: JSON.stringify({ code: link.code, codeVerifier: verifier, redirectUri }),
-      });
-    } catch {
-      log("sign-in exchange failed");
-      return "failed";
-    }
-    if (!result.ok) {
-      log(`sign-in exchange refused (${Number(result.status) || 0})`);
-      return "failed";
-    }
-    if (!result.hasAccount) {
-      // A 2xx may have set the session cookie: end that session before reporting the failure.
-      log("sign-in exchange answered without an account");
-      try {
-        await deps.revoke(profileId, { url: `${base}${LOGOUT_PATH}` });
-      } catch {
-        log("sign-in revoke failed");
-      }
-      return "failed";
-    }
-    try {
-      await deps.reload(profileId);
-    } catch {
-      log("reloading after sign-in failed");
-    }
-    return "signedIn";
+    const callback = extractAuthCode(answer, { state, base, createdAt });
+    if (!callback.ok) return callback.outcome;
+    if (!(await verifyProfileOrigin(profileId, profile))) return "failed";
+    return exchangeCode(profileId, base, callback.code, verifier);
   }
 
   /** One attempt in the whole app at a time: the system shows one browser session. */

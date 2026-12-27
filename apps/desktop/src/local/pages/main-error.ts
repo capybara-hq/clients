@@ -48,11 +48,10 @@ function render(ctx: Ctx): void {
   document.title = label || state.appName;
   const host = state.platform?.host ?? "";
   const expired = state.page !== "unreachable";
-  const leadText = !expired
-    ? t("mainError.unreachable.lead")
-    : state.waiting
-      ? t("mainError.expired.waiting")
-      : t("mainError.expired.lead");
+  let leadText: string;
+  if (!expired) leadText = t("mainError.unreachable.lead");
+  else if (state.waiting) leadText = t("mainError.expired.waiting");
+  else leadText = t("mainError.expired.lead");
   const keys = expired && state.error && !state.waiting ? signInErrorKeys(state.error) : null;
   const meta = hostLine(metaLine({ ...state, host, now: Date.now() }, t), { faint: true });
   if (tick !== undefined) clearInterval(tick);

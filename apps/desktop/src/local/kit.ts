@@ -409,6 +409,12 @@ export function field(o: {
 
 export type StepState = "done" | "active" | "todo";
 
+function stepMark(state: StepState): HTMLElement | string {
+  if (state === "done") return "✓";
+  if (state === "active") return h("span", { class: "lp-cursor" });
+  return "·";
+}
+
 /** The waiting page's list: ✓ for done, the blinking block cursor for the active step. */
 export function steps(items: Array<{ label: string; state: StepState }>): HTMLElement {
   return h(
@@ -421,11 +427,7 @@ export function steps(items: Array<{ label: string; state: StepState }>): HTMLEl
         h(
           "span",
           { class: "lp-step-mark", attrs: { "aria-hidden": "true" } },
-          item.state === "done"
-            ? "✓"
-            : item.state === "active"
-              ? h("span", { class: "lp-cursor" })
-              : "·",
+          stepMark(item.state),
         ),
         item.label,
       ),

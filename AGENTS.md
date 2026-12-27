@@ -28,6 +28,11 @@ Skills in `.agents/skills/` (`onboarding`, `contributing`, `reviewing-prs`) are 
   checkout. Packages of this repository link to each other with `workspace:*`.
 - Main-process modules take their Electron objects as parameters, so they test without Electron.
 - Tests: `pnpm test` (vitest) from the root; no fixed sleeps, no per-test timeouts.
+- Readability and file size: `pnpm lint` runs strict zero-warning Biome (`--error-on-warnings`,
+  including `noExcessiveCognitiveComplexity <= 25`, `noNestedTernary`, `noExplicitAny`,
+  `noNonNullAssertion`, unused checks); `pnpm check:code-size` caps non-test source files at 800
+  lines with a downward-only baseline ratchet in `scripts/code-size-baseline.json` (do not grow
+  baselined files, and tighten or remove stale entries when shrinking).
 - Before pushing, run `pnpm verify --fast` (`pnpm exec vitest run <path>` for a single test file);
   CI on the PR is the merge gate, the full `pnpm verify` is optional.
 - English for code, comments, identifiers and commit messages. UI text goes through the shell i18n
@@ -45,12 +50,13 @@ Skills in `.agents/skills/` (`onboarding`, `contributing`, `reviewing-prs`) are 
 
 ```bash
 pnpm install
-pnpm lint        # biome check
-pnpm typecheck   # tsc -b plus the test files
-pnpm test        # vitest run
-pnpm check:i18n  # the zh and en catalogs have the same keys and placeholders
-pnpm e2e         # builds the desktop app and runs the Playwright smoke (apps/desktop/e2e)
-pnpm verify --fast   # the local check before pushing: lint, i18n, brand, typecheck, tests (--json);
+pnpm lint             # biome check --error-on-warnings .
+pnpm typecheck        # tsc -b plus the test files
+pnpm test             # vitest run
+pnpm check:i18n       # the zh and en catalogs have the same keys and placeholders
+pnpm check:code-size  # non-test source files <= 800 lines (ratchet in scripts/code-size-baseline.json)
+pnpm e2e              # builds the desktop app and runs the Playwright smoke (apps/desktop/e2e)
+pnpm verify --fast    # the local check before pushing: lint, i18n, brand, code-size, typecheck, tests (--json);
                      # CI on the PR (ci-ok) also runs the macOS / native tests it needs and is the gate
 pnpm verify      # optional: --fast plus the desktop e2e smoke
 pnpm doctor:env  # check environment (--json, --fix; use pnpm -s for clean JSON)

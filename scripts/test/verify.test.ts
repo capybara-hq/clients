@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { printReport, verifySteps } from "../verify.ts";
 
 describe("verifySteps", () => {
-  it("--fast runs lint, i18n, brand, typecheck and the tests, in that order", () => {
+  it("--fast runs lint, i18n, brand, code-size, typecheck and the tests, in that order", () => {
     expect(verifySteps({ fast: true }).map((s) => s.id)).toEqual([
       "lint",
       "i18n",
       "brand",
+      "code-size",
       "typecheck",
       "test",
     ]);

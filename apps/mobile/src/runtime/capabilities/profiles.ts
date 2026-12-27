@@ -54,50 +54,94 @@ function displayName(p: Profile): string {
 
 const CONFIRM_ID = "confirm";
 
+function buildSwitcherItems(
+  shown: Profile[],
+  current: Profile | null,
+  locale: Locale,
+): { rows: Profile[]; items: MenuShowItem[] } {
+  // Room for the add and remove rows; the current profile always stays listed.
+  const room = MOBILE_SHELL_LIMITS.menuItems - 2;
+  const rows = shown.slice(0, room);
+  const currentShown = current !== null && shown.some((p) => p.id === current.id);
+  if (currentShown && !rows.some((p) => p.id === current.id)) {
+    rows[room - 1] = current;
+  }
+  const items: MenuShowItem[] = rows.map((p) => ({
+    id: `${PROFILE_PREFIX}${p.id}`,
+    label: label(p.id === current?.id ? `✓ ${displayName(p)}` : displayName(p)),
+    destructive: false,
+    disabled: false,
+  }));
+  items.push({
+    id: ADD_ID,
+    label: t(locale, "profile.switcher.add"),
+    destructive: false,
+    disabled: false,
+  });
+  if (currentShown) {
+    items.push({
+      id: REMOVE_ID,
+      label: t(locale, "profile.switcher.remove"),
+      destructive: true,
+      disabled: false,
+    });
+  }
+  return { rows, items };
+}
+
 export function createProfilesCapability<S extends { id: string } = Profile>(
   deps: ProfilesCapabilityDeps<S>,
 ): CapabilityImpl {
   const list = () => deps.visible?.() ?? deps.profiles.list();
+  const allowed = () => !deps.policy().locked;
+
+  async function confirmAndRemove(
+    signal: AbortSignal,
+    current: Profile | null,
+    locale: Locale,
+  ): Promise<void> {
+    if (!current) return;
+    deps.haptic?.();
+    // A native confirm: one destructive row (the host adds its own cancel).
+    const answer = await deps.menu.show({
+      title: t(locale, "profile.remove_confirm.message"),
+      items: [
+        {
+          id: CONFIRM_ID,
+          label: t(locale, "profile.remove_confirm.confirm"),
+          destructive: true,
+          disabled: false,
+        },
+      ],
+    });
+    if (answer !== CONFIRM_ID || signal.aborted || !allowed()) return;
+    if (!list().some((p) => p.id === current.id)) return;
+    await deps.profiles.remove(current.id);
+    await deps.afterRemove?.();
+  }
+
+  async function switchPicked(
+    picked: string,
+    rows: Profile[],
+    current: Profile | null,
+  ): Promise<void> {
+    const id = picked.slice(PROFILE_PREFIX.length);
+    // Only a row of this sheet can be the answer, whatever the host reports.
+    if (!rows.some((p) => p.id === id) || id === current?.id) return;
+    // Single-store mode asks first inside the store (Decision 9).
+    const next = await deps.switchTo(id);
+    if (next) await deps.afterSwitch?.(next);
+  }
 
   return {
     confirming: ["show"],
     functions: {
       async show(ctx) {
         // A locked policy hides this capability, but a call racing the lock still gets nothing.
-        if (deps.policy().locked) return fail();
+        if (!allowed()) return fail();
         const locale = deps.locale?.() ?? "en";
         const current = deps.profiles.current();
-        const shown = list();
-        // Room for the add and remove rows; the current profile always stays listed.
-        const room = MOBILE_SHELL_LIMITS.menuItems - 2;
-        const rows = shown.slice(0, room);
-        if (
-          current &&
-          shown.some((p) => p.id === current.id) &&
-          !rows.some((p) => p.id === current.id)
-        ) {
-          rows[room - 1] = current;
-        }
-        const items: MenuShowItem[] = rows.map((p) => ({
-          id: `${PROFILE_PREFIX}${p.id}`,
-          label: label(p.id === current?.id ? `✓ ${displayName(p)}` : displayName(p)),
-          destructive: false,
-          disabled: false,
-        }));
-        items.push({
-          id: ADD_ID,
-          label: t(locale, "profile.switcher.add"),
-          destructive: false,
-          disabled: false,
-        });
-        if (current && shown.some((p) => p.id === current.id)) {
-          items.push({
-            id: REMOVE_ID,
-            label: t(locale, "profile.switcher.remove"),
-            destructive: true,
-            disabled: false,
-          });
-        }
+        const { rows, items } = buildSwitcherItems(list(), current, locale);
         const cancel = () => deps.menu.cancel();
         ctx.signal.addEventListener("abort", cancel, { once: true });
         let picked: string | null;
@@ -108,40 +152,12 @@ export function createProfilesCapability<S extends { id: string } = Profile>(
         } finally {
           ctx.signal.removeEventListener("abort", cancel);
         }
-        if (picked === null || ctx.signal.aborted) return undefined;
         // The managed policy may have changed while the sheet was open: ask again, per action.
-        const allowed = () => !deps.policy().locked;
-        if (!allowed()) return undefined;
+        if (picked === null || ctx.signal.aborted || !allowed()) return undefined;
         try {
-          if (picked === ADD_ID) {
-            await deps.openAddress();
-          } else if (picked === REMOVE_ID) {
-            if (!current) return undefined;
-            deps.haptic?.();
-            // A native confirm: one destructive row (the host adds its own cancel).
-            const answer = await deps.menu.show({
-              title: t(locale, "profile.remove_confirm.message"),
-              items: [
-                {
-                  id: CONFIRM_ID,
-                  label: t(locale, "profile.remove_confirm.confirm"),
-                  destructive: true,
-                  disabled: false,
-                },
-              ],
-            });
-            if (answer !== CONFIRM_ID || ctx.signal.aborted || !allowed()) return undefined;
-            if (!list().some((p) => p.id === current.id)) return undefined;
-            await deps.profiles.remove(current.id);
-            await deps.afterRemove?.();
-          } else if (picked.startsWith(PROFILE_PREFIX)) {
-            const id = picked.slice(PROFILE_PREFIX.length);
-            // Only a row of this sheet can be the answer, whatever the host reports.
-            if (!rows.some((p) => p.id === id) || id === current?.id) return undefined;
-            // Single-store mode asks first inside the store (Decision 9).
-            const next = await deps.switchTo(id);
-            if (next) await deps.afterSwitch?.(next);
-          }
+          if (picked === ADD_ID) await deps.openAddress();
+          else if (picked === REMOVE_ID) await confirmAndRemove(ctx.signal, current, locale);
+          else if (picked.startsWith(PROFILE_PREFIX)) await switchPicked(picked, rows, current);
         } catch {
           return fail();
         }

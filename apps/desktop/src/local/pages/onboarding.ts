@@ -88,11 +88,14 @@ function connectView(ctx: Ctx): HTMLElement {
   connectInput = f.input;
 
   const idle = () => button(t("onboarding.connect.continue"), { type: "submit", kbd: "↵" });
-  let submit = state.busy
-    ? button(t("onboarding.connect.checking"), { type: "submit", disabled: true })
-    : errorKeys
-      ? button(t(errorKeys.action), { type: "submit" })
-      : idle();
+  const initialSubmit = () => {
+    if (state.busy) {
+      return button(t("onboarding.connect.checking"), { type: "submit", disabled: true });
+    }
+    if (errorKeys) return button(t(errorKeys.action), { type: "submit" });
+    return idle();
+  };
+  let submit = initialSubmit();
   f.input.disabled = state.busy;
   // Typing clears a shown error here; main keeps it until the next submit.
   f.input.addEventListener("input", () => {

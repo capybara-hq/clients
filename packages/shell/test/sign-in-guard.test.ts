@@ -107,6 +107,22 @@ describe("signInBlockRules: every character of a base path segment", () => {
     ["POST", "/api/v1/auth/login"],
     ["GET", "/api/v1/auth/sso/lark/start"],
   ] as const;
+  const checkBaseAgainstSegments = (base: string, segments: string[]): number => {
+    let blocked = 0;
+    for (const seg of segments) {
+      for (const [method, route] of routes) {
+        for (const suffix of [route, `${route}?next=1`]) {
+          const literal = `https://x.example.com/${seg}${suffix}`;
+          for (const url of [literal, new URL(literal).href]) {
+            const guard = isInWindowSignIn(method, url, base);
+            expect(iosBlocks(base, url), `${method} ${url} (base ${base})`).toBe(guard);
+            if (guard) blocked += 1;
+          }
+        }
+      }
+    }
+    return blocked;
+  };
   test.each(CHARS.map((ch) => [JSON.stringify(ch), ch] as const))(
     "a%sz: the iOS rules block exactly what isInWindowSignIn blocks",
     (_n, ch) => {
@@ -116,20 +132,7 @@ describe("signInBlockRules: every character of a base path segment", () => {
         return [literal, new URL(literal).href];
       });
       let blocked = 0;
-      for (const base of bases) {
-        for (const seg of segments) {
-          for (const [method, route] of routes) {
-            for (const suffix of [route, `${route}?next=1`]) {
-              const literal = `https://x.example.com/${seg}${suffix}`;
-              for (const url of [literal, new URL(literal).href]) {
-                const guard = isInWindowSignIn(method, url, base);
-                expect(iosBlocks(base, url), `${method} ${url} (base ${base})`).toBe(guard);
-                if (guard) blocked += 1;
-              }
-            }
-          }
-        }
-      }
+      for (const base of bases) blocked += checkBaseAgainstSegments(base, segments);
       // Each spelling of the base matches its escaped URLs at least, so the loop is not vacuous.
       expect(blocked).toBeGreaterThan(0);
     },

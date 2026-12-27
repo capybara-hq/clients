@@ -117,7 +117,9 @@ function word(text: string): string {
     if (/[a-z0-9]/.test(ch)) {
       const hex = ch.charCodeAt(0).toString(16);
       // An upper-case escape (`%54` for `t`) has the high digit 4 / 5 where the lower case has 6 / 7.
-      const hi = /[a-o]/.test(ch) ? "[46]" : /[p-z]/.test(ch) ? "[57]" : "3";
+      let hi = "3";
+      if (/[a-o]/.test(ch)) hi = "[46]";
+      else if (/[p-z]/.test(ch)) hi = "[57]";
       out += `[${ch}%]${hi}?${hex.charAt(1)}?`;
       continue;
     }

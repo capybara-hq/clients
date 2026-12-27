@@ -174,7 +174,9 @@ export interface ContentsLike {
 }
 
 function navigationUrl(e: { url?: string }, url: unknown): string {
-  return typeof e.url === "string" ? e.url : typeof url === "string" ? url : "";
+  if (typeof e.url === "string") return e.url;
+  if (typeof url === "string") return url;
+  return "";
 }
 
 /** The baseline for every webContents, whatever window it belongs to. */

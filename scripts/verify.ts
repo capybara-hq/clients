@@ -1,8 +1,8 @@
 // Runs the local checks before pushing. Run: pnpm verify [--fast] [--json]
 //
-// --fast is the quick local check: lint, the i18n and brand checks, typecheck and the vitest
-// tests (no containers here, so all of them). Without --fast it also runs the desktop e2e smoke.
-// The native iOS and Android tests run only in CI, which is the merge gate.
+// --fast is the quick local check: lint, the i18n, brand and code-size checks, typecheck and the
+// vitest tests (no containers here, so all of them). Without --fast it also runs the desktop e2e
+// smoke. The native iOS and Android tests run only in CI, which is the merge gate.
 // --json prints only the report on stdout: { ok, checks: [{ id, title, status, detail, fix? }] },
 // the contract the shared contributing skill reads.
 import { spawnSync } from "node:child_process";
@@ -21,6 +21,7 @@ export function verifySteps(opts: { fast: boolean }): VerifyStep[] {
       title: "Mobile brand",
       cmd: ["pnpm", "--filter", "@capybara-hq/mobile", "check:brand"],
     },
+    { id: "code-size", title: "Code size", cmd: ["pnpm", "check:code-size"] },
     { id: "typecheck", title: "Typecheck", cmd: ["pnpm", "typecheck"] },
     { id: "test", title: "Tests", cmd: ["pnpm", "test"] },
   ];

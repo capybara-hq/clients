@@ -69,6 +69,42 @@ export function installShellEnvironment(
     c === null || c === undefined
       ? null
       : Object.freeze({ x: c.x, y: c.y, width: c.width, height: c.height });
+  const makeMethod =
+    (key: string, name: string) =>
+    (...args: unknown[]) =>
+      bridge.call(key, name, args).then((r) => {
+        if (r.ok) return r.value;
+        const err = new Error(`capybaraShell ${key}.${name}: ${r.code}`) as Error & {
+          code: string;
+        };
+        err.code = r.code;
+        throw err;
+      });
+  const makeEvent = (key: string, name: string) => (listener: (payload: unknown) => void) => {
+    if (typeof listener !== "function") return () => {};
+    return bridge.subscribe(key, name, (payload) => {
+      try {
+        listener(payload);
+      } catch (err) {
+        console.error(err);
+      }
+    });
+  };
+  const attachFields = (
+    fns: Record<string, unknown>,
+    data: Record<string, unknown> | undefined,
+  ) => {
+    if (typeof data !== "object" || data === null) return;
+    for (const name of Object.keys(data)) {
+      const value = data[name];
+      const primitive =
+        value === null ||
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "boolean";
+      if (primitive && !Object.hasOwn(fns, name)) fns[name] = value;
+    }
+  };
   const buildCapabilities = (
     descriptors: CapabilityDescriptors,
     events: CapabilityDescriptors | undefined,
@@ -78,41 +114,9 @@ export function installShellEnvironment(
     const keys = new Set([...Object.keys(descriptors), ...Object.keys(events ?? {})]);
     for (const key of keys) {
       const fns: Record<string, unknown> = {};
-      for (const name of descriptors[key] ?? []) {
-        fns[name] = (...args: unknown[]) =>
-          bridge.call(key, name, args).then((r) => {
-            if (r.ok) return r.value;
-            const err = new Error(`capybaraShell ${key}.${name}: ${r.code}`) as Error & {
-              code: string;
-            };
-            err.code = r.code;
-            throw err;
-          });
-      }
-      for (const name of events?.[key] ?? []) {
-        fns[name] = (listener: (payload: unknown) => void) => {
-          if (typeof listener !== "function") return () => {};
-          return bridge.subscribe(key, name, (payload) => {
-            try {
-              listener(payload);
-            } catch (err) {
-              console.error(err);
-            }
-          });
-        };
-      }
-      const data = fields?.[key];
-      if (typeof data === "object" && data !== null) {
-        for (const name of Object.keys(data)) {
-          const value = data[name];
-          const primitive =
-            value === null ||
-            typeof value === "string" ||
-            typeof value === "number" ||
-            typeof value === "boolean";
-          if (primitive && !Object.hasOwn(fns, name)) fns[name] = value;
-        }
-      }
+      for (const name of descriptors[key] ?? []) fns[name] = makeMethod(key, name);
+      for (const name of events?.[key] ?? []) fns[name] = makeEvent(key, name);
+      attachFields(fns, fields?.[key]);
       out[key] = Object.freeze(fns);
     }
     return Object.freeze(out);

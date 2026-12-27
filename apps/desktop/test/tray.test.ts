@@ -290,9 +290,10 @@ describe("start at login (spec 9.4)", () => {
   // Electron hard-codes English labels for bare roles (spec §12): every item carries a catalog
   // label and keeps its role, so the behaviour and the accelerators stay Electron's.
   const roleItems = (items: MenuItemModel[]): [string | undefined, string | undefined][] =>
-    items.flatMap((i) =>
-      i.submenu ? roleItems(i.submenu) : i.role ? [[i.role, i.label] as [string, string]] : [],
-    );
+    items.flatMap((i) => {
+      if (i.submenu) return roleItems(i.submenu);
+      return i.role ? [[i.role, i.label] as [string, string]] : [];
+    });
 
   test("every role item has a Chinese label", () => {
     const template = appMenuTemplate(menuState(false), menuActions());

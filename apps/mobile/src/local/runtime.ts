@@ -155,6 +155,109 @@ function memoryPrefs(): PrefsPort {
   };
 }
 
+function registerProfilesSwitcher(params: {
+  registry: ReturnType<typeof createRegistry<LoaderProfile>>;
+  store: ProfileStore;
+  policy: ManagedPolicy;
+  gate: ProfileAccess;
+  loader: ReturnType<typeof createLoader>;
+  showAddress: () => void;
+}): void {
+  const { registry, store, policy, gate, loader, showAddress } = params;
+  registry.register(
+    PROFILES_KEY,
+    createProfilesCapability({
+      profiles: store,
+      visible: () => gate.list(),
+      menu: menuHostPortFrom(registerPlugin<MenuHostPlugin>(MENU_HOST_PLUGIN_NAME), locale),
+      openAddress: async () => showAddress(),
+      policy: () => policy.policy(),
+      switchTo: (id) => gate.switchTo(id),
+      haptic: () => {
+        Haptics.notification({ type: NotificationType.Warning }).catch(() => {});
+      },
+      afterSwitch: async (profile) => {
+        await loader.open(profile);
+      },
+      // The removed profile's WebView closed with it: show the next visible one, else the address.
+      afterRemove: async () => {
+        const next = gate.list().find((p) => p.id === store.current()?.id) ?? gate.list()[0];
+        if (!next) return showAddress();
+        if (store.current()?.id !== next.id && (await store.setCurrent(next.id)) !== "switched") {
+          return showAddress();
+        }
+        await loader.open(next);
+      },
+      locale,
+    }),
+    { available: () => !policy.policy().locked },
+  );
+}
+
+function connectPostLaunchRouters(params: {
+  plugin: HostPlugin;
+  pushBuild: ReturnType<typeof brandPush>;
+  pushNative: PushNative;
+  gate: ProfileAccess;
+  loader: ReturnType<typeof createLoader>;
+  list: () => LoaderProfile[];
+}): void {
+  const { plugin, pushBuild, pushNative, gate, loader, list } = params;
+  const openAt = async (id: string, path: string) => {
+    const next = await gate.switchTo(id);
+    if (next) await loader.open(next, { path });
+  };
+  if (pushBuild) {
+    // After the first screen: a tap that launched the app opens its profile over the start one.
+    connectPush(
+      pushNative,
+      createPushRouter({
+        native: pushNative,
+        profiles: () => gate.list(),
+        screen: async () => {
+          const id = loader.shown();
+          const profile = id === null ? undefined : list().find((p) => p.id === id);
+          if (!profile) return null;
+          const url = await currentUrlFrom(plugin, profile.id);
+          return url === null ? null : { origin: profile.origin, url };
+        },
+        open: openAt,
+      }),
+    );
+  }
+  // After the first screen: `<scheme>://open?url=` (the browser's way back after a connector
+  // OAuth or a login linking) opens its page on the visible profile of exactly that origin.
+  // Native holds a link that launched the app until this listener attaches.
+  connectOpenLinks(
+    plugin,
+    createOpenLinkRouter({
+      scheme: brand.scheme,
+      profiles: () => gate.list(),
+      open: openAt,
+    }),
+  );
+}
+
+async function openInitialRoute(params: {
+  route: "address" | { profileId: string };
+  access: ProfileAccess | null;
+  loader: ReturnType<typeof createLoader>;
+  list: () => LoaderProfile[];
+  toAddress: () => void;
+}): Promise<void> {
+  const { route, access, loader, list, toAddress } = params;
+  if (access) {
+    // Changes received during start are applied first; a hidden route falls back.
+    const first = await access.start(route);
+    if (first?.open) await loader.open(first.profile);
+    else if (!first) toAddress();
+    return;
+  }
+  const first = route === "address" ? null : list().find((p) => p.id === route.profileId);
+  if (first) await loader.open(first);
+  else toAddress();
+}
+
 async function main(): Promise<void> {
   const plugin = registerPlugin<HostPlugin>(HOST_PLUGIN_NAME);
   const host = createHostPort(plugin);
@@ -422,86 +525,26 @@ async function main(): Promise<void> {
   }
 
   if (profiles && managed && access) {
-    const [store, policy, gate] = [profiles, managed, access];
-    registry.register(
-      PROFILES_KEY,
-      createProfilesCapability({
-        profiles: store,
-        visible: () => gate.list(),
-        menu: menuHostPortFrom(registerPlugin<MenuHostPlugin>(MENU_HOST_PLUGIN_NAME), locale),
-        openAddress: async () => showAddress(),
-        policy: () => policy.policy(),
-        switchTo: (id) => gate.switchTo(id),
-        haptic: () => {
-          Haptics.notification({ type: NotificationType.Warning }).catch(() => {});
-        },
-        afterSwitch: async (profile) => {
-          await loader?.open(profile);
-        },
-        // The removed profile's WebView closed with it: show the next visible one, else the address.
-        afterRemove: async () => {
-          const next = gate.list().find((p) => p.id === store.current()?.id) ?? gate.list()[0];
-          if (!next) return showAddress();
-          if (store.current()?.id !== next.id && (await store.setCurrent(next.id)) !== "switched") {
-            return showAddress();
-          }
-          await loader?.open(next);
-        },
-        locale,
-      }),
-      { available: () => !policy.policy().locked },
-    );
+    registerProfilesSwitcher({
+      registry,
+      store: profiles,
+      policy: managed,
+      gate: access,
+      loader,
+      showAddress,
+    });
   }
 
-  const route = await start;
+  await openInitialRoute({ route: await start, access, loader, list, toAddress });
   if (access) {
-    // Changes received during start are applied first; a hidden route falls back.
-    const first = await access.start(route);
-    if (first?.open) await loader.open(first.profile);
-    else if (!first) toAddress();
-  } else {
-    const first = route === "address" ? null : list().find((p) => p.id === route.profileId);
-    if (first) await loader.open(first);
-    else toAddress();
-  }
-  if (pushBuild && access) {
-    // After the first screen: a tap that launched the app opens its profile over the start one.
-    const [gate, shownLoader] = [access, loader];
-    connectPush(
-      pushNative,
-      createPushRouter({
-        native: pushNative,
-        profiles: () => gate.list(),
-        screen: async () => {
-          const id = shownLoader.shown();
-          const profile = id === null ? undefined : list().find((p) => p.id === id);
-          if (!profile) return null;
-          const url = await currentUrlFrom(plugin, profile.id);
-          return url === null ? null : { origin: profile.origin, url };
-        },
-        open: async (id, path) => {
-          const next = await gate.switchTo(id);
-          if (next) await shownLoader.open(next, { path });
-        },
-      }),
-    );
-  }
-  if (access) {
-    // After the first screen: `<scheme>://open?url=` (the browser's way back after a connector
-    // OAuth or a login linking) opens its page on the visible profile of exactly that origin.
-    // Native holds a link that launched the app until this listener attaches.
-    const [gate, shownLoader] = [access, loader];
-    connectOpenLinks(
+    connectPostLaunchRouters({
       plugin,
-      createOpenLinkRouter({
-        scheme: brand.scheme,
-        profiles: () => gate.list(),
-        open: async (id, path) => {
-          const next = await gate.switchTo(id);
-          if (next) await shownLoader.open(next, { path });
-        },
-      }),
-    );
+      pushBuild,
+      pushNative,
+      gate: access,
+      loader,
+      list,
+    });
   }
   // Orphaned stores of earlier removals whose native deletion failed; after the first screen, so
   // a slow native removal never holds up the launch.

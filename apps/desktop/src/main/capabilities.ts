@@ -107,6 +107,44 @@ export interface ChromeDeps {
   stored?(profileId: string): Appearance | undefined;
 }
 
+function parseAppearanceInput(input: unknown): { appearance: Appearance; ground: string } {
+  if (!isRecord(input)) throw failed();
+  const { scheme, background, tokens: rawTokens, singleScheme } = input;
+  if (scheme !== "light" && scheme !== "dark") throw failed();
+  if (!isColor(background)) throw failed();
+  let tokens: Tokens | undefined;
+  if (rawTokens !== undefined) {
+    tokens = validTokens(rawTokens);
+    if (!tokens) throw failed();
+    // A see-through token could hide text on the local pages: the set is dropped (the call
+    // still succeeds; the pages use the built-in colors of the scheme).
+    if (!Object.values(tokens).every(isOpaque)) tokens = undefined;
+  }
+  if (singleScheme !== undefined && typeof singleScheme !== "boolean") throw failed();
+  const appearance: Appearance = {
+    scheme,
+    ...(tokens ? { tokens } : {}),
+    ...(singleScheme === true ? { singleScheme: true } : {}),
+  };
+  return { appearance, ground: tokens?.bg ?? background };
+}
+
+function applyWindowChrome(
+  window: ChromeContext["window"],
+  appearance: Appearance,
+  ground: string,
+): void {
+  // The macOS window appearance is app-wide (nativeTheme): only the window's own colors follow.
+  // A see-through background is not applied to the window (Electron drops the alpha).
+  const bg = isOpaque(ground) ? electronColor(ground) : undefined;
+  if (bg) window.setBackgroundColor(bg);
+  try {
+    window.setTitleBarOverlay?.(mainOverlayColors(appearance));
+  } catch {
+    // No overlay on this window (macOS, or a window opened without one).
+  }
+}
+
 /**
  * chrome@1 (layout spec §9.2, desktop spec §6.10): `{ scheme, background, tokens?, singleScheme? }`.
  * Every color is checked with `isColor` (a hex or `rgb()` / `rgba()`); tokens are all seven or the
@@ -116,34 +154,8 @@ export interface ChromeDeps {
 export function createChromeCapability(deps: ChromeDeps = {}) {
   return {
     async setAppearance(ctx: ChromeContext, input: unknown): Promise<void> {
-      if (!isRecord(input)) throw failed();
-      const { scheme, background, tokens: rawTokens, singleScheme } = input;
-      if (scheme !== "light" && scheme !== "dark") throw failed();
-      if (!isColor(background)) throw failed();
-      let tokens: Tokens | undefined;
-      if (rawTokens !== undefined) {
-        tokens = validTokens(rawTokens);
-        if (!tokens) throw failed();
-        // A see-through token could hide text on the local pages: the set is dropped (the call
-        // still succeeds; the pages use the built-in colors of the scheme).
-        if (!Object.values(tokens).every(isOpaque)) tokens = undefined;
-      }
-      if (singleScheme !== undefined && typeof singleScheme !== "boolean") throw failed();
-      const appearance: Appearance = {
-        scheme,
-        ...(tokens ? { tokens } : {}),
-        ...(singleScheme === true ? { singleScheme: true } : {}),
-      };
-      // The macOS window appearance is app-wide (nativeTheme): only the window's own colors follow.
-      // A see-through background is not applied to the window (Electron drops the alpha).
-      const ground = tokens?.bg ?? background;
-      const bg = isOpaque(ground) ? electronColor(ground) : undefined;
-      if (bg) ctx.window.setBackgroundColor(bg);
-      try {
-        ctx.window.setTitleBarOverlay?.(mainOverlayColors(appearance));
-      } catch {
-        // No overlay on this window (macOS, or a window opened without one).
-      }
+      const { appearance, ground } = parseAppearanceInput(input);
+      applyWindowChrome(ctx.window, appearance, ground);
       if (sameAppearance(deps.stored?.(ctx.profile.id), appearance)) return;
       deps.onReport?.(ctx.profile, appearance);
     },
